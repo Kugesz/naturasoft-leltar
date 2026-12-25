@@ -1,0 +1,115 @@
+import sys
+import tkinter
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import customtkinter as ctk
+
+from config import DisplaySettings
+from inventory_view import InventoryView
+from models import Product
+
+
+class ScanWarningTests(unittest.TestCase):
+    def test_warning_only_when_returning_to_a_successfully_scanned_product(self):
+        view = InventoryView.__new__(InventoryView)
+        view.scanned_codes = set()
+        view.last_scanned_code = None
+        view.scan_entry = Mock()
+        view.scanned_table = Mock()
+        view.scanned_status = Mock()
+        view.scanned_table.get_children.return_value = []
+        on_scan = Mock(side_effect=[None, None, "Hiba", None, None, None, None, None])
+        parent = view.scan_entry.winfo_toplevel.return_value
+
+        with patch("inventory_view.messagebox.showwarning") as warning:
+            scans = (
+                (" 001 ", 0), ("001", 0), ("002", 0), ("001", 0),
+                ("002", 0), ("001", 1), ("001", 1), ("002", 2),
+            )
+            for code, warning_count in scans:
+                view.scan_entry.get.return_value = code
+                view.submit_scan(on_scan)
+                self.assertEqual(warning.call_count, warning_count)
+            self.assertEqual(warning.call_args.kwargs["parent"], parent)
+            self.assertEqual(parent.bell.call_count, 2)
+
+        self.assertEqual(on_scan.call_count, 8)
+        self.assertEqual(view.scan_entry.delete.call_count, 7)
+        self.assertEqual(view.scanned_codes, {"001", "002"})
+        self.assertEqual(view.last_scanned_code, "002")
+
+
+class InventorySearchTests(unittest.TestCase):
+    def test_context_menu_finds_visible_product_and_reports_hidden_or_missing(self):
+        try:
+            app = ctk.CTk()
+        except tkinter.TclError:
+            self.skipTest("A grafikus felület nem érhető el.")
+
+        try:
+            app.geometry("900x600")
+            view = InventoryView(app, DisplaySettings(), lambda: None, lambda: None)
+            imported = [Product(i, f"Termék {i:02}", "1", f"{i:03}") for i in range(50)]
+            imported.append(Product(50, "Rejtett", "0", "050"))
+            scanned = [
+                Product(1, "Másik név", "1", " 001 "),
+                Product(2, "Rejtett", "1", "050"),
+                Product(3, "Hiányzó", "1", "999"),
+            ]
+            view.show_imported(imported, scanned, DisplaySettings())
+            view.show_scanned(scanned)
+            view.imported_sorter.select("Megnevezés")
+            view.imported_sorter.select("Megnevezés")
+            app.update()
+
+            first, hidden, missing = view.scanned_table.get_children()
+            view.scanned_table.selection_set(hidden)
+            x, y, _, height = view.scanned_table.bbox(first)
+            with patch.object(view.scanned_menu, "tk_popup") as popup:
+                view.scanned_table.event_generate("<Button-3>", x=x + 5, y=y + height // 2)
+                app.update()
+                popup.assert_called_once()
+                popup.reset_mock()
+                _, last_y, _, last_height = view.scanned_table.bbox(missing)
+                view.scanned_table.event_generate(
+                    "<Button-3>", x=x + 5, y=last_y + last_height + 5
+                )
+                popup.assert_not_called()
+            self.assertEqual(view.scanned_table.selection(), (first,))
+            self.assertEqual(view.scanned_menu.entrycget(0, "label"), "Keresés leltárban")
+            view.scanned_menu.invoke(0)
+            selected = view.imported_table.selection()
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(view.imported_table.set(selected[0], "Termékkód"), "001")
+            self.assertEqual(view.imported_table.focus(), selected[0])
+            app.update()
+            self.assertTrue(view.imported_table.bbox(selected[0]))
+
+            with patch("inventory_view.messagebox.showerror") as error:
+                for row in (hidden, missing):
+                    view.scanned_table.selection_set(row)
+                    view.scanned_menu.invoke(0)
+                self.assertEqual(error.call_count, 2)
+                self.assertIn("beállításokat", error.call_args.args[1])
+                self.assertEqual(view.imported_table.selection(), selected)
+
+                view.show_imported(imported, scanned, DisplaySettings(show_only_differences=True))
+                view.scanned_table.selection_set(first)
+                view.scanned_menu.invoke(0)
+                self.assertEqual(error.call_count, 3)
+
+            view.show_imported(imported, scanned, DisplaySettings(show_zero_stock=True))
+            view.scanned_table.selection_set(hidden)
+            view.scanned_menu.invoke(0)
+            selected = view.imported_table.selection()
+            self.assertEqual(view.imported_table.set(selected[0], "Termékkód"), "050")
+        finally:
+            app.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()

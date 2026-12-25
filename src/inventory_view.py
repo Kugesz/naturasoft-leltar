@@ -1,0 +1,230 @@
+from collections.abc import Callable
+from tkinter import BooleanVar, Event, Menu, messagebox, ttk
+
+import customtkinter as ctk
+
+from config import DisplaySettings
+from inventory import HEADERS, calculate_stock_statistics, filter_imported_products, filter_matching_products
+from models import Product
+from table_sort import TableSorter
+
+
+class InventoryView:
+    def __init__(
+        self,
+        app: ctk.CTk,
+        settings: DisplaySettings,
+        on_open_inventory: Callable[[], None],
+        on_settings_changed: Callable[[], None],
+        on_scan: Callable[[str], str | None] | None = None,
+    ):
+        self.scanned_codes: set[str] = set()
+        self.last_scanned_code: str | None = None
+        content = ctk.CTkFrame(app)
+        content.pack(expand=True, fill="both", padx=32, pady=4)
+
+        ctk.CTkLabel(
+            content, text="Naturasoft Leltár", font=ctk.CTkFont(size=32, weight="bold")
+        ).pack(pady=(4, 4))
+
+        self.statistics = ctk.CTkLabel(content, text="")
+        self.statistics.pack(pady=(0, 4))
+
+        panels = ctk.CTkFrame(content, fg_color="transparent")
+        panels.pack(expand=True, fill="both", padx=12, pady=8)
+        panels.grid_columnconfigure((0, 1), weight=1, uniform="panels")
+        panels.grid_rowconfigure(0, weight=1)
+
+        imported_panel, imported_header, self.imported_table, self.imported_status = self._create_panel(
+            panels, "Fájlból beolvasott termékek", 0
+        )
+        scanned_panel, _, self.scanned_table, self.scanned_status = self._create_panel(
+            panels, "Beszkennelt termékek", 1
+        )
+        self.imported_sorter = TableSorter(self.imported_table)
+        self.scanned_sorter = TableSorter(self.scanned_table)
+        self.scanned_menu = Menu(self.scanned_table, tearoff=False)
+        self.scanned_menu.add_command(label="Keresés leltárban", command=self.find_scanned_in_inventory)
+        self.scanned_table.bind("<Button-3>", self.show_scanned_menu)
+
+        scan_frame = ctk.CTkFrame(scanned_panel, fg_color="transparent")
+        scan_frame.grid(row=3, column=0, pady=(0, 12), padx=8)
+        self.last_scanned_label = ctk.CTkLabel(
+            scan_frame, text="Előző beolvasott termék: -"
+        )
+        self.last_scanned_label.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        self.scan_entry = ctk.CTkEntry(
+            scan_frame,
+            width=220,
+            placeholder_text="Vonalkód",
+        )
+        self.scan_entry.grid(row=1, column=0, padx=(0, 8))
+        ctk.CTkButton(
+            scan_frame,
+            text="Hozzáadás",
+            width=110,
+            command=lambda: self.submit_scan(on_scan),
+        ).grid(row=1, column=1)
+        imported_panel.grid_rowconfigure(3, minsize=72)
+        scanned_panel.grid_rowconfigure(3, minsize=72)
+        self.scan_entry.bind("<Return>", lambda _event: self.submit_scan(on_scan))
+        self.scan_entry.focus_set()
+
+        self.show_zero = BooleanVar(master=app, value=settings.show_zero_stock)
+        self.show_without_code = BooleanVar(master=app, value=settings.show_without_code)
+        self.show_only_differences = BooleanVar(master=app, value=settings.show_only_differences)
+        ctk.CTkCheckBox(
+            imported_header, text="Nulla készletű termékek megjelenítése",
+            variable=self.show_zero, command=on_settings_changed,
+        ).pack(anchor="w", padx=8, pady=(0, 2))
+        ctk.CTkCheckBox(
+            imported_header, text="Termékkód nélküli termékek megjelenítése",
+            variable=self.show_without_code, command=on_settings_changed,
+        ).pack(anchor="w", padx=8, pady=(0, 2))
+        ctk.CTkCheckBox(
+            imported_header, text="Csak az eltérő termékek megjelenítése",
+            variable=self.show_only_differences, command=on_settings_changed,
+        ).pack(anchor="w", padx=8, pady=(0, 4))
+        ctk.CTkButton(imported_panel, text="Excel-fájl megnyitása", command=on_open_inventory).grid(
+            row=3, column=0, pady=(0, 12)
+        )
+
+    @staticmethod
+    def _create_panel(
+        panels: ctk.CTkFrame, title: str, column: int
+    ) -> tuple[ctk.CTkFrame, ctk.CTkFrame, ttk.Treeview, ctk.CTkLabel]:
+        panel = ctk.CTkFrame(panels)
+        panel.grid(row=0, column=column, sticky="nsew", padx=6)
+        panel.grid_columnconfigure(0, weight=1)
+        panel.grid_rowconfigure(0, minsize=120)
+        panel.grid_rowconfigure(1, weight=1)
+        panel.grid_rowconfigure(3, minsize=40)
+        header_frame = ctk.CTkFrame(panel, fg_color="transparent")
+        header_frame.grid(row=0, column=0, sticky="new")
+        ctk.CTkLabel(header_frame, text=title, font=ctk.CTkFont(size=18, weight="bold")).pack(pady=(8, 4))
+
+        table_frame = ctk.CTkFrame(panel)
+        table_frame.grid(row=1, column=0, sticky="nsew", padx=8)
+        table_frame.grid_rowconfigure(0, weight=1)
+        table_frame.grid_columnconfigure(0, weight=1)
+        table = ttk.Treeview(table_frame, columns=HEADERS, show="headings")
+        for header in HEADERS:
+            table.heading(header, text=header)
+            table.column(header, width=220 if header == "Megnevezés" else 120, minwidth=80)
+        vertical = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=table.xview)
+        table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        table.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        status = ctk.CTkLabel(panel, text="")
+        status.grid(row=2, column=0, pady=8)
+        return panel, header_frame, table, status
+
+    def get_settings(self) -> DisplaySettings:
+        return DisplaySettings(
+            self.show_zero.get(), self.show_without_code.get(), self.show_only_differences.get()
+        )
+
+    def set_settings(self, settings: DisplaySettings) -> None:
+        self.show_zero.set(settings.show_zero_stock)
+        self.show_without_code.set(settings.show_without_code)
+        self.show_only_differences.set(settings.show_only_differences)
+
+    def show_scanned_menu(self, event: Event) -> None:
+        row = self.scanned_table.identify_row(event.y)
+        if not row:
+            return
+        self.scanned_table.selection_set(row)
+        self.scanned_table.focus(row)
+        self.scanned_menu.tk_popup(event.x_root, event.y_root)
+
+    def find_scanned_in_inventory(self) -> None:
+        selection = self.scanned_table.selection()
+        if not selection:
+            return
+        code = self.scanned_table.set(selection[0], "Termékkód").strip()
+        for row in self.imported_table.get_children():
+            if code and self.imported_table.set(row, "Termékkód").strip() == code:
+                self.imported_table.selection_set(row)
+                self.imported_table.focus(row)
+                self.imported_table.see(row)
+                return
+        messagebox.showerror(
+            "A termék nem látható",
+            "A termék nem látható a leltárban. Módosítsa a megjelenítési beállításokat, "
+            "vagy ellenőrizze, hogy a termék szerepel-e az importált leltárban.",
+            parent=self.imported_table,
+        )
+
+    def submit_scan(self, on_scan: Callable[[str], str | None] | None) -> None:
+        code = self.scan_entry.get().strip()
+        if not code:
+            self.scanned_status.configure(text="Adjon meg egy vonalkódot.")
+            self.scan_entry.focus_set()
+            return
+        if on_scan is None:
+            self.scanned_status.configure(text="A beszkennelés nincs bekötve.")
+            return
+        error = on_scan(code)
+        if error is not None:
+            self.scanned_status.configure(text=error)
+        else:
+            self.scan_entry.delete(0, "end")
+            returned_to_product = code in self.scanned_codes and code != self.last_scanned_code
+            self.scanned_codes.add(code)
+            self.last_scanned_code = code
+            for row in self.scanned_table.get_children():
+                if self.scanned_table.set(row, "Termékkód").strip() == code:
+                    name = self.scanned_table.set(row, "Megnevezés")
+                    self.last_scanned_label.configure(
+                        text=f"Előző beolvasott termék: {name}"
+                    )
+                    break
+            if returned_to_product:
+                parent = self.scan_entry.winfo_toplevel()
+                parent.bell()
+                messagebox.showwarning(
+                    "Korábban beolvasott termék",
+                    "Ezt a terméket korábban már beolvastad, azóta másik terméket is szkenneltél.",
+                    parent=parent,
+                )
+        self.scan_entry.focus_set()
+
+    def show_imported(
+        self, products: list[Product], scanned_products: list[Product], settings: DisplaySettings
+    ) -> None:
+        summary = calculate_stock_statistics(products)
+        total = format(summary.positive_stock, "f")
+        if "." in total:
+            total = total.rstrip("0").rstrip(".")
+        text = (
+            f"Összes készlet (negatív nélkül): {total.replace('.', ',')}"
+            f"  |  Negatív készletű termékek: {summary.negative_products}"
+        )
+        if summary.missing_stocks or summary.invalid_stocks:
+            text += f"\nHiányzó készlet: {summary.missing_stocks}  |  Érvénytelen: {summary.invalid_stocks}"
+        self.statistics.configure(text=text)
+        visible, invalid_stocks = filter_imported_products(
+            products, settings.show_zero_stock, settings.show_without_code
+        )
+        if settings.show_only_differences:
+            visible = filter_matching_products(products, scanned_products, visible)
+        self._show_products(self.imported_table, self.imported_status, visible, self.imported_sorter)
+        if invalid_stocks:
+            self.imported_status.configure(
+                text=f"{len(visible)} termék; {invalid_stocks} érvénytelen készletérték"
+            )
+
+    def show_scanned(self, products: list[Product]) -> None:
+        self._show_products(self.scanned_table, self.scanned_status, products, self.scanned_sorter)
+
+    @staticmethod
+    def _show_products(
+        table: ttk.Treeview, status: ctk.CTkLabel, products: list[Product], sorter: TableSorter
+    ) -> None:
+        table.delete(*table.get_children())
+        for product in products:
+            table.insert("", "end", values=(product.name, product.stock, product.code))
+        sorter.apply()
+        status.configure(text=f"{len(products)} termék")
