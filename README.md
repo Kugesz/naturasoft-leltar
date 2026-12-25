@@ -29,4 +29,6 @@ python src\main.py
 
 ## Windows build
 
-A `main` ágra történő push és az arra irányuló pull request elkészíti a Windows-verziót. A futás **Naturasoft-Leltar-Windows** artifactja a GitHub Actions felületéről tölthető le. A kicsomagolt mappa teljes tartalma szükséges az alkalmazás futtatásához; az indítófájl a `Naturasoft-Leltar.exe`. Az alkalmazás a mappájában lévő `data` könyvtárban tárolja az adatokat.
+A `main` ágra történő push és az arra irányuló pull request elkészíti a Windows-verziót. A `main` buildje a **Legfrissebb Windows build** kiadásból, a `Naturasoft-Leltar-Windows.zip` fájlként tölthető le; minden sikeres új main build frissíti ezt a kiadást. A pull requestek buildje a GitHub Actions **Naturasoft-Leltar-Windows** artifactjaként érhető el.
+
+A kicsomagolt mappa teljes tartalma szükséges az alkalmazás futtatásához; az indítófájl a `Naturasoft-Leltar.exe`. Az alkalmazás a mappájában lévő `data` könyvtárban tárolja az adatokat.
