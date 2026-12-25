@@ -1,0 +1,32 @@
+# Naturasoft Leltár
+
+Egyszerű asztali alkalmazás terméknyilvántartás betöltéséhez és vonalkódos leltározáshoz.
+
+## Fő funkciók
+
+- `.xls` formátumú Excel-nyilvántartás betöltése; a fájl első munkalapján a **Megnevezés**, **Készlet** és **Termékkód** oszlop szükséges.
+- Az importált és a beszkennelt termékek külön listában jelennek meg.
+- Vonalkód beolvasása vagy beírása Enterrel, illetve a **Hozzáadás** gombbal. Sikeres beolvasáskor a mennyiség eggyel nő; az ismeretlen vonalkódokat a program nem rögzíti.
+- A két lista és a megjelenítési beállítások újraindítás után is megmaradnak. Új Excel-fájl betöltése lecseréli az importált listát, a beszkennelt adatokat nem.
+- Szűrés a nulla készletű és a termékkód nélküli tételekre, valamint az importált és beszkennelt mennyiségek eltéréseire.
+- Készletösszesítő és jelzés a negatív, hiányzó vagy érvénytelen készletértékekről.
+- Rendezés a táblázatok oszlopfejléceire kattintva.
+- Beszkennelt terméken jobb gombbal kattintva megkereshető a hozzá tartozó tétel az importált listában.
+
+## Indítás
+
+Telepítés:
+
+```bash
+python -m pip install -r requirments.txt
+```
+
+Indítás:
+
+```bash
+python src\main.py
+```
+
+## Windows build
+
+A `main` ágra történő push és az arra irányuló pull request elkészíti a Windows-verziót. A futás **Naturasoft-Leltar-Windows** artifactja a GitHub Actions felületéről tölthető le. A kicsomagolt mappa teljes tartalma szükséges az alkalmazás futtatásához; az indítófájl a `Naturasoft-Leltar.exe`. Az alkalmazás a mappájában lévő `data` könyvtárban tárolja az adatokat.
