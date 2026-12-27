@@ -1,13 +1,17 @@
 import sys
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+import xlrd
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from inventory import (
-    StockStatistics, calculate_stock_statistics, filter_imported_products, filter_matching_products, load_inventory,
+    StockStatistics, calculate_stock_statistics, export_scanned_inventory, export_stock_adjustments,
+    filter_imported_products, filter_matching_products, load_inventory,
 )
 from models import Product
 
@@ -125,6 +129,54 @@ class InventoryTests(unittest.TestCase):
             [3, 5, 6, 7, 8, 9],
         )
         self.assertEqual(filter_matching_products(imported, [], imported), imported)
+
+    def test_xls_exports_preserve_codes_and_aggregate_scanned_adjustments(self):
+        imported = [
+            Product(1, "A", "1,5", " 001 "),
+            Product(2, "A2", "2", "001"),
+            Product(3, "Nem szkennelt", "99", "002"),
+            Product(4, "B", "5", "003"),
+        ]
+        scanned = [
+            Product(1, "A", "1", "001"),
+            Product(2, "A", "3", "001"),
+            Product(3, "B", "2", "003"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "export.xls"
+            export_scanned_inventory(path, scanned)
+            self.assertEqual(load_inventory(path), [(p.name, p.stock, p.code) for p in scanned])
+            export_stock_adjustments(path, imported, scanned)
+            sheet = xlrd.open_workbook(str(path)).sheet_by_index(0)
+            self.assertEqual(sheet.row_values(0), [
+                "Megnevezés", "Termékkód", "Importált készlet", "Beszkennelt készlet", "Módosítás",
+            ])
+            self.assertEqual(sheet.row_values(1), ["A", "001", "3.5", "4", "0.5"])
+            self.assertEqual(sheet.row_values(2), ["B", "003", "5", "2", "-3"])
+            self.assertEqual(sheet.nrows, 3)
+
+    def test_adjustment_export_rejects_missing_or_invalid_data_without_overwriting(self):
+        scanned = [Product(1, "A", "1", "001")]
+        cases = [
+            ([], scanned),
+            ([Product(1, "A", "", "001")], scanned),
+            ([Product(1, "A", "1", "001")], [Product(1, "A", "NaN", "001")]),
+            ([Product(1, "A", "1", "001")], [Product(1, "A", "1", "")]),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "export.xls"
+            path.write_bytes(b"existing")
+            for imported, items in cases:
+                with self.subTest(imported=imported, scanned=items), self.assertRaises(ValueError):
+                    export_stock_adjustments(path, imported, items)
+                self.assertEqual(path.read_bytes(), b"existing")
+
+    def test_export_rejects_oversized_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "export.xls"
+            with self.assertRaisesRegex(ValueError, "Túl hosszú"):
+                export_scanned_inventory(path, [Product(1, "a" * 32768, "1", "001")])
+            self.assertFalse(path.exists())
 
 
 if __name__ == "__main__":

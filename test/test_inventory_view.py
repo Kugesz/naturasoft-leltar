@@ -14,6 +14,18 @@ from models import Product
 
 
 class ScanWarningTests(unittest.TestCase):
+    def test_reset_scan_history_clears_previous_scans_and_entry(self):
+        view = InventoryView.__new__(InventoryView)
+        view.scanned_codes = {"001", "002"}
+        view.last_scanned_code = "002"
+        view.last_scanned_label = Mock()
+        view.scan_entry = Mock()
+        view.reset_scan_history()
+        self.assertEqual(view.scanned_codes, set())
+        self.assertIsNone(view.last_scanned_code)
+        view.last_scanned_label.configure.assert_called_once_with(text="Előző beolvasott termék: -")
+        view.scan_entry.delete.assert_called_once_with(0, "end")
+
     def test_warning_only_when_returning_to_a_successfully_scanned_product(self):
         view = InventoryView.__new__(InventoryView)
         view.scanned_codes = set()

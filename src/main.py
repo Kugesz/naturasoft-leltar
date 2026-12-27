@@ -7,7 +7,7 @@ from xlrd.biffh import XLRDError
 
 from config import load_settings, save_settings
 from data_directory import prepare_data_directory
-from inventory import load_inventory, parse_stock
+from inventory import export_scanned_inventory, export_stock_adjustments, load_inventory, parse_stock
 from inventory_view import InventoryView
 from models import ProductData
 from repositories import (
@@ -134,7 +134,53 @@ def main() -> None:
             view.show_imported(imported_items, scanned_items, settings)
             return None
 
-        view = InventoryView(app, settings, open_inventory, update_settings, scan_product)
+        def export_inventory(adjustments: bool) -> None:
+            if not scanned_items:
+                messagebox.showinfo("Exportálás", "Nincs exportálható beszkennelt termék.", parent=app)
+                return
+            path = filedialog.asksaveasfilename(
+                parent=app,
+                title="Készletmódosítás exportálása" if adjustments else "Beszkennelt leltár exportálása",
+                defaultextension=".xls",
+                filetypes=[("Excel 97–2003 fájlok", "*.xls")],
+            )
+            if not path:
+                return
+            try:
+                if adjustments:
+                    export_stock_adjustments(path, imported_items, scanned_items)
+                else:
+                    export_scanned_inventory(path, scanned_items)
+            except (OSError, ValueError, OverflowError) as exc:
+                messagebox.showerror("Exportálási hiba", str(exc), parent=app)
+                return
+            messagebox.showinfo("Exportálás", "Az exportálás sikeres.", parent=app)
+
+        def reset_scans() -> None:
+            nonlocal scanned_items
+            if not scanned_items:
+                messagebox.showinfo("Beolvasások törlése", "Nincs törölhető beolvasás.", parent=app)
+                return
+            if not messagebox.askyesno(
+                "Beolvasások törlése",
+                "Biztosan törli az összes beszkennelt tételt? A művelet nem vonható vissza.",
+                parent=app,
+            ):
+                return
+            try:
+                scanned_products.replace_all([])
+            except StorageError as exc:
+                messagebox.showerror("Adatbázishiba", str(exc), parent=app)
+                return
+            scanned_items = []
+            view.reset_scan_history()
+            view.show_scanned(scanned_items)
+            view.show_imported(imported_items, scanned_items, settings)
+
+        view = InventoryView(
+            app, settings, open_inventory, update_settings, scan_product,
+            lambda: export_inventory(False), lambda: export_inventory(True), reset_scans,
+        )
         view.show_imported(imported_items, scanned_items, settings)
         view.show_scanned(scanned_items)
         app.mainloop()

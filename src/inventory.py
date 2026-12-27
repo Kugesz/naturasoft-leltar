@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import xlrd
+import xlwt
 
 from models import Product
 
@@ -125,6 +126,65 @@ def parse_stock(stock: object) -> Decimal:
     if not quantity.is_finite():
         raise InvalidOperation
     return quantity
+
+
+def export_scanned_inventory(path: str | Path, products: list[Product]) -> None:
+    _write_xls(path, HEADERS, [(p.name, p.stock, p.code) for p in products])
+
+
+def export_stock_adjustments(
+    path: str | Path, imported: list[Product], scanned: list[Product]
+) -> None:
+    scanned_totals: dict[str, Decimal] = {}
+    names: dict[str, str] = {}
+    for product in scanned:
+        code = product.code.strip()
+        if not code:
+            raise ValueError("A beszkennelt tételek között termékkód nélküli tétel van.")
+        try:
+            scanned_totals[code] = scanned_totals.get(code, Decimal(0)) + parse_stock(product.stock)
+        except InvalidOperation as exc:
+            raise ValueError(f"Érvénytelen beszkennelt mennyiség: {code}") from exc
+        names.setdefault(code, product.name)
+
+    imported_totals: dict[str, Decimal] = {}
+    for product in imported:
+        code = product.code.strip()
+        if code not in scanned_totals:
+            continue
+        try:
+            imported_totals[code] = imported_totals.get(code, Decimal(0)) + parse_stock(product.stock)
+        except InvalidOperation as exc:
+            raise ValueError(f"Érvénytelen importált készlet: {code}") from exc
+
+    missing = scanned_totals.keys() - imported_totals.keys()
+    if missing:
+        raise ValueError(f"A beszkennelt termék nem található az importált leltárban: {', '.join(sorted(missing))}")
+
+    rows = [
+        (
+            names[code], code, format(imported_totals[code], "f"),
+            format(quantity, "f"), format(quantity - imported_totals[code], "f"),
+        )
+        for code, quantity in scanned_totals.items()
+    ]
+    _write_xls(
+        path, ("Megnevezés", "Termékkód", "Importált készlet", "Beszkennelt készlet", "Módosítás"),
+        rows,
+    )
+
+
+def _write_xls(path: str | Path, headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
+    if len(rows) > 65535:
+        raise ValueError("Az XLS formátumba legfeljebb 65535 termék exportálható.")
+    workbook = xlwt.Workbook()
+    sheet = workbook.add_sheet("Leltár")
+    for row_index, row in enumerate([headers, *rows]):
+        for column_index, value in enumerate(row):
+            if len(value.encode("utf-16-le")) // 2 > 32767:
+                raise ValueError(f"Túl hosszú szöveg a(z) {row_index + 1}. sorban az XLS formátumhoz.")
+            sheet.write(row_index, column_index, value)
+    workbook.save(str(path))
 
 
 def _display(value: object) -> str:

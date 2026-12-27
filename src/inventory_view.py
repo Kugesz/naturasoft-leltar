@@ -17,9 +17,22 @@ class InventoryView:
         on_open_inventory: Callable[[], None],
         on_settings_changed: Callable[[], None],
         on_scan: Callable[[str], str | None] | None = None,
+        on_export_scanned: Callable[[], None] | None = None,
+        on_export_adjustments: Callable[[], None] | None = None,
+        on_reset_scans: Callable[[], None] | None = None,
     ):
         self.scanned_codes: set[str] = set()
         self.last_scanned_code: str | None = None
+        menu = Menu(app)
+        file_menu = Menu(menu, tearoff=False)
+        file_menu.add_command(label="Excel-fájl megnyitása", command=on_open_inventory)
+        file_menu.add_command(label="Beszkennelt leltár exportálása", command=on_export_scanned)
+        file_menu.add_command(label="Készletmódosítás exportálása", command=on_export_adjustments)
+        menu.add_cascade(label="Fájl", menu=file_menu)
+        inventory_menu = Menu(menu, tearoff=False)
+        inventory_menu.add_command(label="Beolvasások törlése", command=on_reset_scans)
+        menu.add_cascade(label="Leltár", menu=inventory_menu)
+        app.configure(menu=menu)
         content = ctk.CTkFrame(app)
         content.pack(expand=True, fill="both", padx=32, pady=4)
 
@@ -85,9 +98,6 @@ class InventoryView:
             imported_header, text="Csak az eltérő termékek megjelenítése",
             variable=self.show_only_differences, command=on_settings_changed,
         ).pack(anchor="w", padx=8, pady=(0, 4))
-        ctk.CTkButton(imported_panel, text="Excel-fájl megnyitása", command=on_open_inventory).grid(
-            row=3, column=0, pady=(0, 12)
-        )
 
     @staticmethod
     def _create_panel(
@@ -218,6 +228,13 @@ class InventoryView:
 
     def show_scanned(self, products: list[Product]) -> None:
         self._show_products(self.scanned_table, self.scanned_status, products, self.scanned_sorter)
+
+    def reset_scan_history(self) -> None:
+        self.scanned_codes.clear()
+        self.last_scanned_code = None
+        self.last_scanned_label.configure(text="Előző beolvasott termék: -")
+        self.scan_entry.delete(0, "end")
+        self.scan_entry.focus_set()
 
     @staticmethod
     def _show_products(

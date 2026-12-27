@@ -20,6 +20,60 @@ def descendants(widget):
 
 
 class MainWindowTests(unittest.TestCase):
+    def test_menu_exports_and_confirmed_reset_preserve_imported_items(self):
+        app = Mock()
+        database = Mock()
+        imported = Mock()
+        scanned = Mock()
+        imported.get_all.return_value = [Product(1, "A", "3", "001")]
+        scanned.get_all.return_value = [Product(2, "A", "2", "001")]
+        view = Mock()
+
+        with (
+            patch.object(main.ctk, "set_appearance_mode"),
+            patch.object(main.ctk, "CTk", return_value=app),
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
+            patch.object(main, "load_settings", return_value=DisplaySettings()),
+            patch.object(main, "SQLiteDatabaseRepository", return_value=database),
+            patch.object(main, "ImportedProductRepository", return_value=imported),
+            patch.object(main, "ScannedProductRepository", return_value=scanned),
+            patch.object(main, "InventoryView", return_value=view) as create_view,
+            patch.object(main.filedialog, "asksaveasfilename", return_value="result.xls"),
+            patch.object(main, "export_scanned_inventory") as export_scanned,
+            patch.object(main, "export_stock_adjustments") as export_adjustments,
+            patch.object(main.messagebox, "showinfo"),
+            patch.object(main.messagebox, "showerror") as error,
+            patch.object(main.messagebox, "askyesno", side_effect=[False, True, True]),
+        ):
+            def interact():
+                args = create_view.call_args.args
+                args[5]()
+                args[6]()
+                export_scanned.assert_called_once_with("result.xls", scanned.get_all.return_value)
+                export_adjustments.assert_called_once_with(
+                    "result.xls", imported.get_all.return_value, scanned.get_all.return_value,
+                )
+                args[7]()
+                scanned.replace_all.assert_not_called()
+                scanned.replace_all.side_effect = StorageError("hiba")
+                args[7]()
+                error.assert_called_once()
+                view.reset_scan_history.assert_not_called()
+                scanned.replace_all.side_effect = None
+                args[7]()
+                scanned.replace_all.assert_called_with([])
+                view.reset_scan_history.assert_called_once()
+                view.show_scanned.assert_called_with([])
+                view.show_imported.assert_called_with(
+                    imported.get_all.return_value, [], DisplaySettings(),
+                )
+                imported.replace_all.assert_not_called()
+                args[5]()
+                export_scanned.assert_called_once()
+
+            app.mainloop.side_effect = interact
+            main.main()
+
     def test_application_uses_prepared_directory_for_database_and_settings(self):
         app = Mock()
         database = Mock()
@@ -237,10 +291,6 @@ class MainWindowTests(unittest.TestCase):
                 tables[1].tk.call(tables[1].heading("Készlet", "command"))
                 tables[1].tk.call(tables[1].heading("Készlet", "command"))
                 self.assertEqual(values(tables[1]), [("Másik", "2", "004"), ("Saját", "1", "001")])
-                buttons = {
-                    widget.cget("text"): widget
-                    for widget in widgets if isinstance(widget, main.ctk.CTkButton)
-                }
                 checkboxes = {
                     widget.cget("text"): widget
                     for widget in widgets if isinstance(widget, main.ctk.CTkCheckBox)
@@ -280,8 +330,9 @@ class MainWindowTests(unittest.TestCase):
                 save.side_effect = None
                 tables[0].tk.call(tables[0].heading("Készlet", "command"))
                 difference.toggle()
-                button = buttons["Excel-fájl megnyitása"]
-                button.invoke()
+                menu = app.nametowidget(app.cget("menu"))
+                file_menu = app.nametowidget(menu.entrycget("Fájl", "menu"))
+                file_menu.invoke("Excel-fájl megnyitása")
                 self.assertEqual(values(tables[0]), [("Új nulla", "0", "005")])
                 difference.toggle()
                 self.assertEqual(values(tables[0]), [("Új nulla", "0", "005"), ("Új", "2", "004")])
