@@ -1,10 +1,13 @@
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
 from tkinter import BooleanVar, Event, Menu, messagebox, ttk
 
 import customtkinter as ctk
 
 from config import DisplaySettings
-from inventory import HEADERS, calculate_stock_statistics, filter_imported_products, filter_matching_products
+from inventory import (
+    HEADERS, calculate_stock_statistics, filter_imported_products, filter_matching_products, parse_stock,
+)
 from models import Product
 from table_sort import TableSorter
 
@@ -16,7 +19,7 @@ class InventoryView:
         settings: DisplaySettings,
         on_open_inventory: Callable[[], None],
         on_settings_changed: Callable[[], None],
-        on_scan: Callable[[str], str | None] | None = None,
+        on_scan: Callable[[str, Decimal], str | None] | None = None,
         on_export_scanned: Callable[[], None] | None = None,
         on_export_adjustments: Callable[[], None] | None = None,
         on_reset_scans: Callable[[], None] | None = None,
@@ -61,26 +64,32 @@ class InventoryView:
         self.scanned_table.bind("<Button-3>", self.show_scanned_menu)
 
         scan_frame = ctk.CTkFrame(scanned_panel, fg_color="transparent")
-        scan_frame.grid(row=3, column=0, pady=(0, 12), padx=8)
+        scan_frame.grid(row=3, column=0, sticky="ew", pady=(0, 12), padx=8)
+        scan_frame.grid_columnconfigure(0, weight=1)
         self.last_scanned_label = ctk.CTkLabel(
             scan_frame, text="Előző beolvasott termék: -"
         )
-        self.last_scanned_label.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        self.last_scanned_label.grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
         self.scan_entry = ctk.CTkEntry(
             scan_frame,
-            width=220,
+            width=120,
             placeholder_text="Vonalkód",
         )
-        self.scan_entry.grid(row=1, column=0, padx=(0, 8))
+        self.scan_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(scan_frame, text="Menny.:", width=45).grid(row=1, column=1)
+        self.quantity_entry = ctk.CTkEntry(scan_frame, width=55)
+        self.quantity_entry.insert(0, "1")
+        self.quantity_entry.grid(row=1, column=2, padx=(0, 8))
         ctk.CTkButton(
             scan_frame,
             text="Hozzáadás",
-            width=110,
+            width=85,
             command=lambda: self.submit_scan(on_scan),
-        ).grid(row=1, column=1)
+        ).grid(row=1, column=3)
         imported_panel.grid_rowconfigure(3, minsize=72)
         scanned_panel.grid_rowconfigure(3, minsize=72)
         self.scan_entry.bind("<Return>", lambda _event: self.submit_scan(on_scan))
+        self.quantity_entry.bind("<Return>", lambda _event: self.scan_entry.focus_set())
         self.scan_entry.focus_set()
 
         self.show_zero = BooleanVar(master=app, value=settings.show_zero_stock)
@@ -169,7 +178,7 @@ class InventoryView:
             parent=self.imported_table,
         )
 
-    def submit_scan(self, on_scan: Callable[[str], str | None] | None) -> None:
+    def submit_scan(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
         code = self.scan_entry.get().strip()
         if not code:
             self.scanned_status.configure(text="Adjon meg egy vonalkódot.")
@@ -178,11 +187,21 @@ class InventoryView:
         if on_scan is None:
             self.scanned_status.configure(text="A beszkennelés nincs bekötve.")
             return
-        error = on_scan(code)
+        try:
+            quantity = parse_stock(self.quantity_entry.get())
+            if quantity <= 0:
+                raise InvalidOperation
+        except InvalidOperation:
+            self.scanned_status.configure(text="Adjon meg egy pozitív mennyiséget.")
+            self.quantity_entry.focus_set()
+            return
+        error = on_scan(code, quantity)
         if error is not None:
             self.scanned_status.configure(text=error)
         else:
             self.scan_entry.delete(0, "end")
+            self.quantity_entry.delete(0, "end")
+            self.quantity_entry.insert(0, "1")
             returned_to_product = code in self.scanned_codes and code != self.last_scanned_code
             self.scanned_codes.add(code)
             self.last_scanned_code = code

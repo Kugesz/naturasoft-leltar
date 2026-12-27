@@ -85,7 +85,7 @@ def main() -> None:
             settings = updated
             view.show_imported(imported_items, scanned_items, settings)
 
-        def scan_product(code: str) -> str | None:
+        def scan_product(code: str, quantity: Decimal) -> str | None:
             nonlocal scanned_items
             normalized_code = code.strip()
             matches = [
@@ -102,7 +102,7 @@ def main() -> None:
                 scanned_stock = sum(
                     (parse_stock(product.stock) for product in scanned_matches),
                     Decimal(0),
-                ) + 1
+                ) + quantity
             except InvalidOperation:
                 return "A korábban beszkennelt mennyiség érvénytelen; a beolvasás nem történt meg."
 

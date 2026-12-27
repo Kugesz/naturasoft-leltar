@@ -106,7 +106,7 @@ class MainWindowTests(unittest.TestCase):
         database = Mock()
         imported = Mock()
         imported.get_all.return_value = [
-            Product(1, "Teszt termék", "4", "001"),
+            Product(1, "Teszt termék", "5.5", "001"),
         ]
         scanned = Mock()
         scanned_items = [
@@ -141,15 +141,24 @@ class MainWindowTests(unittest.TestCase):
                     if isinstance(widget, main.ctk.CTkButton)
                     and widget.cget("text") == "Hozzáadás"
                 )
+                quantity = next(
+                    widget for widget in widgets
+                    if isinstance(widget, main.ctk.CTkEntry)
+                    and widget is not entry
+                )
+                self.assertEqual(quantity.get(), "1")
+                quantity.delete(0, "end")
+                quantity.insert(0, "2,5")
                 entry.delete(0, "end")
                 entry.insert(0, "001")
                 button.invoke()
                 app.update()
                 scanned.replace_all.assert_called_once_with(
-                    [ProductData("Teszt termék", "3", "001")]
+                    [ProductData("Teszt termék", "4.5", "001")]
                 )
                 self.assertEqual(tables[1].item(tables[1].get_children()[0], "values"),
-                                 ("Teszt termék", "3", "001"))
+                                 ("Teszt termék", "4.5", "001"))
+                self.assertEqual(quantity.get(), "1")
                 last_scanned = next(
                     widget for widget in widgets
                     if isinstance(widget, main.ctk.CTkLabel)
@@ -171,14 +180,19 @@ class MainWindowTests(unittest.TestCase):
 
                 entry.delete(0, "end")
                 entry.insert(0, "001")
-                button.invoke()
+                quantity.focus_force()
+                app.update()
+                app.focus_get().event_generate("<Return>")
+                app.update()
+                self.assertEqual(app.focus_get(), entry._entry)
+                app.focus_get().event_generate("<Return>")
                 app.update()
                 scanned.replace_all.assert_called_with(
-                    [ProductData("Teszt termék", "4", "001")]
+                    [ProductData("Teszt termék", "5.5", "001")]
                 )
                 self.assertEqual(len(tables[1].get_children()), 1)
                 self.assertEqual(tables[1].item(tables[1].get_children()[0], "values"),
-                                 ("Teszt termék", "4", "001"))
+                                 ("Teszt termék", "5.5", "001"))
                 self.assertEqual(len(tables[0].get_children()), 0)
                 self.assertEqual(
                     last_scanned.cget("text"),
@@ -187,9 +201,23 @@ class MainWindowTests(unittest.TestCase):
 
                 entry.delete(0, "end")
                 entry.insert(0, "999")
+                quantity.delete(0, "end")
+                quantity.insert(0, "3")
                 button.invoke()
                 app.update()
                 self.assertEqual(scanned.replace_all.call_count, 2)
+                self.assertEqual(quantity.get(), "3")
+
+                imported.get_all.return_value.append(Product(2, "Új termék", "8", "002"))
+                entry.delete(0, "end")
+                entry.insert(0, "002")
+                button.invoke()
+                app.update()
+                scanned.replace_all.assert_called_with([
+                    ProductData("Teszt termék", "5.5", "001"),
+                    ProductData("Új termék", "3", "002"),
+                ])
+                self.assertEqual(quantity.get(), "1")
             finally:
                 app.destroy()
 
@@ -204,7 +232,7 @@ class MainWindowTests(unittest.TestCase):
         ):
             main.main()
 
-        self.assertEqual(scanned.get_all.call_count, 3)
+        self.assertEqual(scanned.get_all.call_count, 4)
         database.close.assert_called_once()
 
     def test_database_read_error_closes_connection(self):
@@ -264,6 +292,29 @@ class MainWindowTests(unittest.TestCase):
                 app.geometry("700x500")
                 app.update()
                 widgets = list(descendants(app))
+                scan_entry = next(
+                    widget for widget in widgets
+                    if isinstance(widget, main.ctk.CTkEntry)
+                    and widget.cget("placeholder_text") == "Vonalkód"
+                )
+                quantity = next(
+                    widget for widget in widgets
+                    if isinstance(widget, main.ctk.CTkEntry) and widget is not scan_entry
+                )
+                button = next(
+                    widget for widget in widgets
+                    if isinstance(widget, main.ctk.CTkButton)
+                    and widget.cget("text") == "Hozzáadás"
+                )
+                panel = scan_entry.master.master
+                self.assertGreater(scan_entry.winfo_width(), 20)
+                self.assertGreaterEqual(
+                    quantity.winfo_rootx(), scan_entry.winfo_rootx() + scan_entry.winfo_width()
+                )
+                self.assertLessEqual(
+                    button.winfo_rootx() + button.winfo_width(),
+                    panel.winfo_rootx() + panel.winfo_width(),
+                )
                 tables = sorted(
                     (widget for widget in widgets if isinstance(widget, ttk.Treeview)),
                     key=lambda widget: widget.winfo_rootx(),

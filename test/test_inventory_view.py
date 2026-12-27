@@ -1,6 +1,7 @@
 import sys
 import tkinter
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -31,6 +32,8 @@ class ScanWarningTests(unittest.TestCase):
         view.scanned_codes = set()
         view.last_scanned_code = None
         view.scan_entry = Mock()
+        view.quantity_entry = Mock()
+        view.quantity_entry.get.return_value = "1"
         view.scanned_table = Mock()
         view.scanned_status = Mock()
         view.scanned_table.get_children.return_value = []
@@ -53,6 +56,38 @@ class ScanWarningTests(unittest.TestCase):
         self.assertEqual(view.scan_entry.delete.call_count, 7)
         self.assertEqual(view.scanned_codes, {"001", "002"})
         self.assertEqual(view.last_scanned_code, "002")
+        on_scan.assert_called_with("002", Decimal("1"))
+
+    def test_quantity_validation_and_reset_only_on_success(self):
+        view = InventoryView.__new__(InventoryView)
+        view.scanned_codes = set()
+        view.last_scanned_code = None
+        view.scan_entry = Mock()
+        view.scan_entry.get.return_value = "001"
+        view.quantity_entry = Mock()
+        view.scanned_table = Mock()
+        view.scanned_table.get_children.return_value = []
+        view.scanned_status = Mock()
+        on_scan = Mock(side_effect=["Hiba", None])
+
+        for value in ("", "0", "-1", "abc", "NaN", "Infinity"):
+            with self.subTest(value=value):
+                view.quantity_entry.get.return_value = value
+                view.submit_scan(on_scan)
+                on_scan.assert_not_called()
+                view.quantity_entry.delete.assert_not_called()
+                view.scanned_status.configure.assert_called_with(
+                    text="Adjon meg egy pozitív mennyiséget."
+                )
+
+        view.quantity_entry.get.return_value = "2,5"
+        view.submit_scan(on_scan)
+        on_scan.assert_called_with("001", Decimal("2.5"))
+        view.quantity_entry.delete.assert_not_called()
+
+        view.submit_scan(on_scan)
+        view.quantity_entry.delete.assert_called_once_with(0, "end")
+        view.quantity_entry.insert.assert_called_once_with(0, "1")
 
 
 class InventorySearchTests(unittest.TestCase):
