@@ -20,6 +20,27 @@ def descendants(widget):
 
 
 class MainWindowTests(unittest.TestCase):
+    def test_application_uses_prepared_directory_for_database_and_settings(self):
+        app = Mock()
+        database = Mock()
+        data_dir = Path("user-data")
+        with (
+            patch.object(main.ctk, "set_appearance_mode"),
+            patch.object(main.ctk, "CTk", return_value=app),
+            patch.object(main, "prepare_data_directory", return_value=data_dir) as prepare,
+            patch.object(main, "load_settings", return_value=DisplaySettings()) as load,
+            patch.object(main, "SQLiteDatabaseRepository", return_value=database) as open_database,
+            patch.object(main, "ImportedProductRepository"),
+            patch.object(main, "ScannedProductRepository"),
+            patch.object(main, "InventoryView"),
+        ):
+            main.main()
+
+        prepare.assert_called_once_with(Path(main.__file__).resolve().parent.parent / "data")
+        load.assert_called_once_with(data_dir / "settings.json")
+        open_database.assert_called_once_with(data_dir / "db.sqlite3")
+        database.close.assert_called_once()
+
     def test_scanner_accepts_enter_and_rejects_unknown_codes(self):
         try:
             probe = tkinter.Tk()
@@ -119,6 +140,7 @@ class MainWindowTests(unittest.TestCase):
                 app.destroy()
 
         with (
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
             patch.object(main, "SQLiteDatabaseRepository", return_value=database),
             patch.object(main, "ImportedProductRepository", return_value=imported),
             patch.object(main, "ScannedProductRepository", return_value=scanned),
@@ -139,6 +161,7 @@ class MainWindowTests(unittest.TestCase):
         with (
             patch.object(main.ctk, "set_appearance_mode"),
             patch.object(main.ctk, "CTk", return_value=app),
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
             patch.object(main, "load_settings", return_value=DisplaySettings()),
             patch.object(main, "SQLiteDatabaseRepository", return_value=database),
             patch.object(main, "ImportedProductRepository", return_value=imported),
@@ -271,6 +294,7 @@ class MainWindowTests(unittest.TestCase):
                 app.destroy()
 
         with (
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
             patch.object(main, "SQLiteDatabaseRepository", return_value=database),
             patch.object(main, "ImportedProductRepository", return_value=imported),
             patch.object(main, "ScannedProductRepository", return_value=scanned),

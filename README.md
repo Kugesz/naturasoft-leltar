@@ -31,4 +31,6 @@ python src\main.py
 
 A `main` ágra történő push és az arra irányuló pull request elkészíti a Windows-verziót. A `main` buildje a **Legfrissebb Windows build** kiadásból, a `Naturasoft-Leltar-Windows.zip` fájlként tölthető le; minden sikeres új main build frissíti ezt a kiadást. A pull requestek buildje a GitHub Actions **Naturasoft-Leltar-Windows** artifactjaként érhető el.
 
-A kicsomagolt mappa teljes tartalma szükséges az alkalmazás futtatásához; az indítófájl a `Naturasoft-Leltar.exe`. Az alkalmazás a mappájában lévő `data` könyvtárban tárolja az adatokat.
+A kicsomagolt mappa teljes tartalma szükséges az alkalmazás futtatásához; az indítófájl a `Naturasoft-Leltar.exe`. Az adatbázis és a beállítások a felhasználó `%LOCALAPPDATA%\Naturasoft-Leltar` mappájában találhatók, nem az alkalmazás mellett. Más rendszereken az alkalmazás az `XDG_DATA_HOME` könyvtárat, ennek hiányában a `~/.local/share/Naturasoft-Leltar` mappát használja.
+
+Az első indításkor a program a korábbi `data` mappából átmásolja a meglévő adatbázist és beállításokat, ha az új helyen még nem találhatók meg. Az eredeti fájlok megmaradnak.

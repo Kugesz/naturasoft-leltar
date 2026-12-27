@@ -6,6 +6,7 @@ import customtkinter as ctk
 from xlrd.biffh import XLRDError
 
 from config import load_settings, save_settings
+from data_directory import prepare_data_directory
 from inventory import load_inventory, parse_stock
 from inventory_view import InventoryView
 from models import ProductData
@@ -34,8 +35,7 @@ def main() -> None:
     app.state("zoomed")
 
     try:
-        data_dir = Path(__file__).resolve().parent.parent / "data"
-        data_dir.mkdir(parents=True, exist_ok=True)
+        data_dir = prepare_data_directory(Path(__file__).resolve().parent.parent / "data")
         settings_path = data_dir / "settings.json"
         settings = load_settings(settings_path)
         database = SQLiteDatabaseRepository(data_dir / "db.sqlite3")
