@@ -74,6 +74,10 @@ class InventorySearchTests(unittest.TestCase):
             ]
             view.show_imported(imported, scanned, DisplaySettings())
             view.show_scanned(scanned)
+            for table in (view.imported_table, view.scanned_table):
+                self.assertEqual(table.column("Megnevezés", "width"), 220)
+                self.assertEqual(table.column("Készlet", "width"), 80)
+                self.assertEqual(table.column("Termékkód", "width"), 100)
             view.imported_sorter.select("Megnevezés")
             view.imported_sorter.select("Megnevezés")
             app.update()

@@ -120,7 +120,9 @@ class InventoryView:
         table = ttk.Treeview(table_frame, columns=HEADERS, show="headings")
         for header in HEADERS:
             table.heading(header, text=header)
-            table.column(header, width=220 if header == "Megnevezés" else 120, minwidth=80)
+            width = {"Megnevezés": 220, "Készlet": 80, "Termékkód": 100}[header]
+            minwidth = 120 if header == "Megnevezés" else 50
+            table.column(header, width=width, minwidth=minwidth)
         vertical = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
         horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=table.xview)
         table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
