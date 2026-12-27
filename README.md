@@ -11,6 +11,7 @@ Egyszerű asztali alkalmazás terméknyilvántartás betöltéséhez és vonalk�
 - Szűrés a nulla készletű és a termékkód nélküli tételekre, valamint az importált és beszkennelt mennyiségek eltéréseire.
 - Készletösszesítő és jelzés a negatív, hiányzó vagy érvénytelen készletértékekről.
 - Rendezés a táblázatok oszlopfejléceire kattintva.
+- Táblázatcellák jobb gombbal kattintva vágólapra másolhatók.
 - Beszkennelt terméken jobb gombbal kattintva megkereshető a hozzá tartozó tétel az importált listában.
 - A felső **Fájl** menüben megnyitható a nyilvántartás, illetve XLS-fájlba exportálható a beszkennelt leltár vagy a készletmódosítás.
 - A módosítási export csak a beszkennelt termékkódokat tartalmazza; az azonos kódú sorokat összesíti. A módosítás a beszkennelt mennyiség mínusz az importált készlet, a nem szkennelt termékek változatlanok. A mennyiségek a pontosság megőrzéséhez szöveges cellákba kerülnek. Hiányzó termékkód vagy érvénytelen készlet esetén az export hibát jelez.

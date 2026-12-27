@@ -59,8 +59,14 @@ class InventoryView:
         )
         self.imported_sorter = TableSorter(self.imported_table)
         self.scanned_sorter = TableSorter(self.scanned_table)
+        self.imported_menu = Menu(self.imported_table, tearoff=False)
+        self.imported_menu.add_command(label="Cella másolása", command=self.copy_imported_cell)
+        self.imported_copy_value = ""
         self.scanned_menu = Menu(self.scanned_table, tearoff=False)
+        self.scanned_menu.add_command(label="Cella másolása", command=self.copy_scanned_cell)
         self.scanned_menu.add_command(label="Keresés leltárban", command=self.find_scanned_in_inventory)
+        self.scanned_copy_value = ""
+        self.imported_table.bind("<Button-3>", self.show_imported_menu)
         self.scanned_table.bind("<Button-3>", self.show_scanned_menu)
 
         scan_frame = ctk.CTkFrame(scanned_panel, fg_color="transparent")
@@ -154,11 +160,47 @@ class InventoryView:
 
     def show_scanned_menu(self, event: Event) -> None:
         row = self.scanned_table.identify_row(event.y)
-        if not row:
+        column = self.scanned_table.identify_column(event.x)
+        if not row or not column:
             return
         self.scanned_table.selection_set(row)
         self.scanned_table.focus(row)
+        self.scanned_copy_value = self._get_clicked_cell_value(
+            self.scanned_table, row, column
+        )
         self.scanned_menu.tk_popup(event.x_root, event.y_root)
+
+    def show_imported_menu(self, event: Event) -> None:
+        row = self.imported_table.identify_row(event.y)
+        column = self.imported_table.identify_column(event.x)
+        if not row or not column:
+            return
+        self.imported_table.selection_set(row)
+        self.imported_table.focus(row)
+        self.imported_copy_value = self._get_clicked_cell_value(
+            self.imported_table, row, column
+        )
+        self.imported_menu.tk_popup(event.x_root, event.y_root)
+
+    @staticmethod
+    def _get_clicked_cell_value(table: ttk.Treeview, row: str, column: str) -> str:
+        column_index = int(column.removeprefix("#")) - 1
+        if 0 <= column_index < len(HEADERS):
+            return str(table.set(row, HEADERS[column_index]) or "")
+        return ""
+
+    def copy_imported_cell(self) -> None:
+        self._copy_to_clipboard(self.imported_table, self.imported_copy_value)
+
+    def copy_scanned_cell(self) -> None:
+        self._copy_to_clipboard(self.scanned_table, self.scanned_copy_value)
+
+    @staticmethod
+    def _copy_to_clipboard(table: ttk.Treeview, value: str) -> None:
+        if not value:
+            return
+        table.clipboard_clear()
+        table.clipboard_append(value)
 
     def find_scanned_in_inventory(self) -> None:
         selection = self.scanned_table.selection()

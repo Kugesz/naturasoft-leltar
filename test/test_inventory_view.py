@@ -15,6 +15,28 @@ from models import Product
 
 
 class ScanWarningTests(unittest.TestCase):
+    def test_copy_clicked_cell_uses_header_column_and_value(self):
+        view = InventoryView.__new__(InventoryView)
+        view.imported_table = Mock()
+        view.imported_table.set.return_value = " 001 "
+        view.imported_table.identify_row.return_value = "item"
+        view.imported_table.identify_column.return_value = "#3"
+
+        value = view._get_clicked_cell_value(view.imported_table, "item", "#3")
+
+        self.assertEqual(value, " 001 ")
+        view.imported_table.set.assert_called_once_with("item", "Termékkód")
+
+    def test_copy_imported_cell_copies_to_clipboard(self):
+        view = InventoryView.__new__(InventoryView)
+        view.imported_table = Mock()
+        view.imported_copy_value = "Másolandó szöveg"
+
+        view.copy_imported_cell()
+
+        view.imported_table.clipboard_clear.assert_called_once_with()
+        view.imported_table.clipboard_append.assert_called_once_with("Másolandó szöveg")
+
     def test_reset_scan_history_clears_previous_scans_and_entry(self):
         view = InventoryView.__new__(InventoryView)
         view.scanned_codes = {"001", "002"}
@@ -131,8 +153,9 @@ class InventorySearchTests(unittest.TestCase):
                 )
                 popup.assert_not_called()
             self.assertEqual(view.scanned_table.selection(), (first,))
-            self.assertEqual(view.scanned_menu.entrycget(0, "label"), "Keresés leltárban")
-            view.scanned_menu.invoke(0)
+            self.assertEqual(view.scanned_menu.entrycget(0, "label"), "Cella másolása")
+            self.assertEqual(view.scanned_menu.entrycget(1, "label"), "Keresés leltárban")
+            view.scanned_menu.invoke(1)
             selected = view.imported_table.selection()
             self.assertEqual(len(selected), 1)
             self.assertEqual(view.imported_table.set(selected[0], "Termékkód"), "001")
@@ -143,19 +166,19 @@ class InventorySearchTests(unittest.TestCase):
             with patch("inventory_view.messagebox.showerror") as error:
                 for row in (hidden, missing):
                     view.scanned_table.selection_set(row)
-                    view.scanned_menu.invoke(0)
+                    view.scanned_menu.invoke(1)
                 self.assertEqual(error.call_count, 2)
                 self.assertIn("beállításokat", error.call_args.args[1])
                 self.assertEqual(view.imported_table.selection(), selected)
 
                 view.show_imported(imported, scanned, DisplaySettings(show_only_differences=True))
                 view.scanned_table.selection_set(first)
-                view.scanned_menu.invoke(0)
+                view.scanned_menu.invoke(1)
                 self.assertEqual(error.call_count, 3)
 
             view.show_imported(imported, scanned, DisplaySettings(show_zero_stock=True))
             view.scanned_table.selection_set(hidden)
-            view.scanned_menu.invoke(0)
+            view.scanned_menu.invoke(1)
             selected = view.imported_table.selection()
             self.assertEqual(view.imported_table.set(selected[0], "Termékkód"), "050")
         finally:
