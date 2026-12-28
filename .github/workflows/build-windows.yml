@@ -27,6 +27,55 @@ jobs:
           name: Naturasoft-Leltar-Windows
           path: dist\Naturasoft-Leltar\
           if-no-files-found: error
+      - name: Download application for smoke test
+        uses: actions/download-artifact@v4
+        with:
+          name: Naturasoft-Leltar-Windows
+          path: ${{ runner.temp }}\windows-smoke\application
+      - name: Test packaged application startup
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP 'windows-smoke'
+          $application = Join-Path $testRoot 'application\Naturasoft-Leltar.exe'
+          $env:LOCALAPPDATA = Join-Path $testRoot 'user-data'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($variable in 'PYTHONHOME', 'PYTHONPATH', 'TCL_LIBRARY', 'TK_LIBRARY') {
+            if (Test-Path "Env:$variable") {
+              Remove-Item "Env:$variable"
+            }
+          }
+          $database = Join-Path $env:LOCALAPPDATA 'Naturasoft-Leltar\db.sqlite3'
+          $process = Start-Process -FilePath $application -WorkingDirectory $testRoot -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if ($process.HasExited) {
+                throw "Application exited during startup with code $($process.ExitCode)."
+              }
+              if ($process.MainWindowTitle -eq 'Naturasoft Leltár' -and
+                  $process.Responding -and (Test-Path $database)) {
+                $ready = $true
+                break
+              }
+            }
+            if (-not $ready) {
+              throw 'Application did not open its window and initialize the database within 60 seconds.'
+            }
+            Start-Sleep -Seconds 3
+            $process.Refresh()
+            if ($process.HasExited -or -not $process.Responding) {
+              throw 'Application stopped responding after startup.'
+            }
+          } finally {
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              $process.Kill()
+              $process.WaitForExit()
+            }
+          }
 
   release:
     if: github.event_name == 'push'
@@ -35,7 +84,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: windows-release
+      group: windows-release-${{ github.sha }}
       cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
@@ -44,32 +93,14 @@ jobs:
           path: application
       - name: Package application
         run: Compress-Archive -Path application\* -DestinationPath Naturasoft-Leltar-Windows.zip
-      - name: Publish latest Windows build
+      - name: Publish Windows release
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const { owner, repo } = context.repo;
-            const tag = 'windows-latest';
+            const tag = `windows-${context.sha}`;
             const name = 'Naturasoft-Leltar-Windows.zip';
-            const branch = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
-            if (branch.data.commit.sha !== context.sha) {
-              core.notice('A newer commit is already on main; skipping this release.');
-              return;
-            }
-
-            let tagExists = true;
-            try {
-              await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              tagExists = false;
-            }
-            if (tagExists) {
-              await github.rest.git.updateRef({ owner, repo, ref: `tags/${tag}`, sha: context.sha, force: true });
-            } else {
-              await github.rest.git.createRef({ owner, repo, ref: `refs/tags/${tag}`, sha: context.sha });
-            }
 
             let release;
             try {
@@ -77,7 +108,9 @@ jobs:
             } catch (error) {
               if (error.status !== 404) throw error;
               release = await github.rest.repos.createRelease({
-                owner, repo, tag_name: tag, name: 'Legfrissebb Windows build',
+                owner, repo, tag_name: tag, target_commitish: context.sha,
+                name: `Windows build ${context.sha.slice(0, 12)}`,
+                body: `Commit: ${context.sha}`,
               });
             }
             const release_id = release.data.id;
@@ -90,3 +123,4 @@ jobs:
             await github.rest.repos.uploadReleaseAsset({
               owner, repo, release_id, name, data: fs.readFileSync(name),
             });
+            core.notice(`Published Windows build for ${context.sha}: ${release.data.html_url}`);
