@@ -228,10 +228,13 @@ class MainWindowTests(unittest.TestCase):
             patch.object(main, "ScannedProductRepository", return_value=scanned),
             patch.object(main, "load_settings", return_value=DisplaySettings()),
             patch.object(main, "save_settings"),
+            patch("inventory_view.play_scan_sound") as sound,
             patch.object(main.ctk.CTk, "mainloop", check_window),
         ):
             main.main()
 
+        self.assertEqual([call.args[1] for call in sound.call_args_list],
+                         ["success", "success", "error", "success"])
         self.assertEqual(scanned.get_all.call_count, 4)
         database.close.assert_called_once()
 

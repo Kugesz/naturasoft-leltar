@@ -1,6 +1,8 @@
+import io
 import sys
 import tkinter
 import unittest
+import wave
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -9,12 +11,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import customtkinter as ctk
 
+import scan_sound
 from config import DisplaySettings
 from inventory_view import InventoryView
 from models import Product
 
 
 class ScanWarningTests(unittest.TestCase):
+    def test_scan_sounds_are_distinct_valid_wave_data(self):
+        sounds = [scan_sound._sound_data(name) for name in ("success", "warning", "error")]
+        self.assertEqual(len(set(sounds)), 3)
+        for data in sounds:
+            with wave.open(io.BytesIO(data), "rb") as audio:
+                self.assertEqual(audio.getnchannels(), 1)
+                self.assertGreater(audio.getnframes(), 0)
+
+    def test_non_windows_fallback_uses_distinct_bell_patterns(self):
+        parent = Mock()
+        with patch.object(scan_sound.sys, "platform", "linux"):
+            for name, count in (("success", 1), ("warning", 3), ("error", 2)):
+                with self.subTest(name=name):
+                    parent.reset_mock()
+                    scan_sound.play_scan_sound(parent, name)
+                    self.assertEqual(parent.after.call_count, count)
+
+    def test_windows_plays_generated_audio_in_background(self):
+        windows_sound = Mock(SND_MEMORY=4, SND_NODEFAULT=2)
+        with (
+            patch.object(scan_sound.sys, "platform", "win32"),
+            patch.object(scan_sound, "winsound", windows_sound, create=True),
+            patch.object(scan_sound, "Thread") as thread,
+        ):
+            scan_sound.play_scan_sound(Mock(), "success")
+            thread.assert_called_once()
+            self.assertTrue(thread.call_args.kwargs["daemon"])
+            thread.return_value.start.assert_called_once_with()
+            thread.call_args.kwargs["target"]()
+            windows_sound.PlaySound.assert_called_once_with(
+                scan_sound._sound_data("success"), 6,
+            )
+
     def test_copy_clicked_cell_uses_header_column_and_value(self):
         view = InventoryView.__new__(InventoryView)
         view.imported_table = Mock()
@@ -62,17 +98,28 @@ class ScanWarningTests(unittest.TestCase):
         on_scan = Mock(side_effect=[None, None, "Hiba", None, None, None, None, None])
         parent = view.scan_entry.winfo_toplevel.return_value
 
-        with patch("inventory_view.messagebox.showwarning") as warning:
+        with (
+            patch("inventory_view.messagebox.showwarning") as warning,
+            patch("inventory_view.play_scan_sound") as sound,
+        ):
             scans = (
-                (" 001 ", 0), ("001", 0), ("002", 0), ("001", 0),
-                ("002", 0), ("001", 1), ("001", 1), ("002", 2),
+                (" 001 ", 0, "success"), ("001", 0, "success"),
+                ("002", 0, "error"), ("001", 0, "success"),
+                ("002", 0, "success"), ("001", 1, "warning"),
+                ("001", 1, "success"), ("002", 2, "warning"),
             )
-            for code, warning_count in scans:
+            for code, warning_count, expected_sound in scans:
                 view.scan_entry.get.return_value = code
+                sound.reset_mock()
                 view.submit_scan(on_scan)
+                if expected_sound == "warning":
+                    delay, callback = parent.after.call_args.args
+                    self.assertEqual(delay, 150)
+                    callback()
+                sound.assert_called_once_with(parent, expected_sound)
                 self.assertEqual(warning.call_count, warning_count)
             self.assertEqual(warning.call_args.kwargs["parent"], parent)
-            self.assertEqual(parent.bell.call_count, 2)
+            self.assertEqual(parent.after.call_count, 2)
 
         self.assertEqual(on_scan.call_count, 8)
         self.assertEqual(view.scan_entry.delete.call_count, 7)
@@ -92,24 +139,26 @@ class ScanWarningTests(unittest.TestCase):
         view.scanned_status = Mock()
         on_scan = Mock(side_effect=["Hiba", None])
 
-        for value in ("", "0", "-1", "abc", "NaN", "Infinity"):
-            with self.subTest(value=value):
-                view.quantity_entry.get.return_value = value
-                view.submit_scan(on_scan)
-                on_scan.assert_not_called()
-                view.quantity_entry.delete.assert_not_called()
-                view.scanned_status.configure.assert_called_with(
-                    text="Adjon meg egy pozitív mennyiséget."
-                )
+        with patch("inventory_view.play_scan_sound") as sound:
+            for value in ("", "0", "-1", "abc", "NaN", "Infinity"):
+                with self.subTest(value=value):
+                    view.quantity_entry.get.return_value = value
+                    view.submit_scan(on_scan)
+                    on_scan.assert_not_called()
+                    sound.assert_not_called()
+                    view.quantity_entry.delete.assert_not_called()
+                    view.scanned_status.configure.assert_called_with(
+                        text="Adjon meg egy pozitív mennyiséget."
+                    )
 
-        view.quantity_entry.get.return_value = "2,5"
-        view.submit_scan(on_scan)
-        on_scan.assert_called_with("001", Decimal("2.5"))
-        view.quantity_entry.delete.assert_not_called()
+            view.quantity_entry.get.return_value = "2,5"
+            view.submit_scan(on_scan)
+            on_scan.assert_called_with("001", Decimal("2.5"))
+            view.quantity_entry.delete.assert_not_called()
 
-        view.submit_scan(on_scan)
-        view.quantity_entry.delete.assert_called_once_with(0, "end")
-        view.quantity_entry.insert.assert_called_once_with(0, "1")
+            view.submit_scan(on_scan)
+            view.quantity_entry.delete.assert_called_once_with(0, "end")
+            view.quantity_entry.insert.assert_called_once_with(0, "1")
 
 
 class InventorySearchTests(unittest.TestCase):

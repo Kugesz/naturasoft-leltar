@@ -9,6 +9,7 @@ from inventory import (
     HEADERS, calculate_stock_statistics, filter_imported_products, filter_matching_products, parse_stock,
 )
 from models import Product
+from scan_sound import play_scan_sound
 from table_sort import TableSorter
 
 
@@ -240,6 +241,7 @@ class InventoryView:
         error = on_scan(code, quantity)
         if error is not None:
             self.scanned_status.configure(text=error)
+            play_scan_sound(self.scan_entry.winfo_toplevel(), "error")
         else:
             self.scan_entry.delete(0, "end")
             self.quantity_entry.delete(0, "end")
@@ -256,12 +258,15 @@ class InventoryView:
                     break
             if returned_to_product:
                 parent = self.scan_entry.winfo_toplevel()
-                parent.bell()
+                # Let the dialog's system sound finish before playing the warning.
+                parent.after(150, lambda: play_scan_sound(parent, "warning"))
                 messagebox.showwarning(
                     "Korábban beolvasott termék",
                     "Ezt a terméket korábban már beolvastad, azóta másik terméket is szkenneltél.",
                     parent=parent,
                 )
+            else:
+                play_scan_sound(self.scan_entry.winfo_toplevel(), "success")
         self.scan_entry.focus_set()
 
     def show_imported(

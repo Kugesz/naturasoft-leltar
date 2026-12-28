@@ -7,6 +7,7 @@ Egyszerű asztali alkalmazás terméknyilvántartás betöltéséhez és vonalk�
 - `.xls` formátumú Excel-nyilvántartás betöltése; a fájl első munkalapján a **Megnevezés**, **Készlet** és **Termékkód** oszlop szükséges.
 - Az importált és a beszkennelt termékek külön listában jelennek meg.
 - Vonalkód beolvasása vagy beírása Enterrel, illetve a **Hozzáadás** gombbal. A beolvasás előtt megadható pozitív mennyiség (tizedes érték is); sikeres beolvasás után a mező visszaáll 1-re. Az ismeretlen vonalkódokat a program nem rögzíti.
+- Windows alatt eltérő hang jelzi a sikeres beolvasást, a másik termék után ismét beolvasott terméket és a sikertelen beolvasást. Más rendszereken a rendszer csengője ad jelzést, ha elérhető.
 - A két lista és a megjelenítési beállítások újraindítás után is megmaradnak. Új Excel-fájl betöltése lecseréli az importált listát, a beszkennelt adatokat nem.
 - Szűrés a nulla készletű és a termékkód nélküli tételekre, valamint az importált és beszkennelt mennyiségek eltéréseire.
 - Készletösszesítő és jelzés a negatív, hiányzó vagy érvénytelen készletértékekről.
