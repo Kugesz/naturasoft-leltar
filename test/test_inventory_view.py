@@ -15,6 +15,7 @@ import scan_sound
 from config import DisplaySettings
 from inventory_view import InventoryView
 from models import Product
+from phone_view import PhoneState
 
 
 class ScanWarningTests(unittest.TestCase):
@@ -79,11 +80,14 @@ class ScanWarningTests(unittest.TestCase):
         view.last_scanned_code = "002"
         view.last_scanned_label = Mock()
         view.scan_entry = Mock()
+        view.phone_state = PhoneState()
+        view.phone_state.set_scan("001", "1", "Termék", "Sikeres")
         view.reset_scan_history()
         self.assertEqual(view.scanned_codes, set())
         self.assertIsNone(view.last_scanned_code)
         view.last_scanned_label.configure.assert_called_once_with(text="Előző beolvasott termék: -")
         view.scan_entry.delete.assert_called_once_with(0, "end")
+        self.assertIsNone(view.phone_state.snapshot()["scan"])
 
     def test_warning_only_when_returning_to_a_successfully_scanned_product(self):
         view = InventoryView.__new__(InventoryView)
@@ -95,11 +99,12 @@ class ScanWarningTests(unittest.TestCase):
         view.scanned_table = Mock()
         view.scanned_status = Mock()
         view.scanned_table.get_children.return_value = []
+        view.phone_state = PhoneState()
         on_scan = Mock(side_effect=[None, None, "Hiba", None, None, None, None, None])
         parent = view.scan_entry.winfo_toplevel.return_value
 
         with (
-            patch("inventory_view.messagebox.showwarning") as warning,
+            patch.object(view, "_show_scan_warning") as warning,
             patch("inventory_view.play_scan_sound") as sound,
         ):
             scans = (
@@ -113,13 +118,11 @@ class ScanWarningTests(unittest.TestCase):
                 sound.reset_mock()
                 view.submit_scan(on_scan)
                 if expected_sound == "warning":
-                    delay, callback = parent.after.call_args.args
-                    self.assertEqual(delay, 150)
-                    callback()
-                sound.assert_called_once_with(parent, expected_sound)
+                    sound.assert_not_called()
+                else:
+                    sound.assert_called_once_with(parent, expected_sound)
                 self.assertEqual(warning.call_count, warning_count)
-            self.assertEqual(warning.call_args.kwargs["parent"], parent)
-            self.assertEqual(parent.after.call_count, 2)
+            warning.assert_called_with(parent)
 
         self.assertEqual(on_scan.call_count, 8)
         self.assertEqual(view.scan_entry.delete.call_count, 7)
@@ -137,6 +140,7 @@ class ScanWarningTests(unittest.TestCase):
         view.scanned_table = Mock()
         view.scanned_table.get_children.return_value = []
         view.scanned_status = Mock()
+        view.phone_state = PhoneState()
         on_scan = Mock(side_effect=["Hiba", None])
 
         with patch("inventory_view.play_scan_sound") as sound:
@@ -150,15 +154,19 @@ class ScanWarningTests(unittest.TestCase):
                     view.scanned_status.configure.assert_called_with(
                         text="Adjon meg egy pozitív mennyiséget."
                     )
+                    self.assertEqual(view.phone_state.snapshot()["scan"]["result"],
+                                     "Adjon meg egy pozitív mennyiséget.")
 
             view.quantity_entry.get.return_value = "2,5"
             view.submit_scan(on_scan)
             on_scan.assert_called_with("001", Decimal("2.5"))
             view.quantity_entry.delete.assert_not_called()
+            self.assertEqual(view.phone_state.snapshot()["scan"]["result"], "Hiba")
 
             view.submit_scan(on_scan)
             view.quantity_entry.delete.assert_called_once_with(0, "end")
             view.quantity_entry.insert.assert_called_once_with(0, "1")
+            self.assertEqual(view.phone_state.snapshot()["scan"]["result"], "Sikeres beolvasás.")
 
 
 class InventorySearchTests(unittest.TestCase):

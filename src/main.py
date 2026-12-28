@@ -10,6 +10,7 @@ from data_directory import prepare_data_directory
 from inventory import export_scanned_inventory, export_stock_adjustments, load_inventory, parse_stock
 from inventory_view import InventoryView
 from models import ProductData
+from phone_view import PhoneServer, PhoneState, phone_addresses
 from repositories import (
     ImportedProductRepository,
     ScannedProductRepository,
@@ -34,6 +35,7 @@ def main() -> None:
     app.minsize(700, 500)
     app.state("zoomed")
 
+    phone_server: PhoneServer | None = None
     try:
         data_dir = prepare_data_directory(Path(__file__).resolve().parent.parent / "data")
         settings_path = data_dir / "settings.json"
@@ -177,15 +179,56 @@ def main() -> None:
             view.show_scanned(scanned_items)
             view.show_imported(imported_items, scanned_items, settings)
 
+        phone_state = PhoneState()
+
+        def toggle_phone() -> None:
+            nonlocal phone_server
+            if phone_server is not None:
+                phone_server.stop()
+                phone_server = None
+                view.set_phone_enabled(False)
+                return
+            if not messagebox.askokcancel(
+                "Telefonos nézet",
+                "A beolvasások és a figyelmeztetés kezelése kód nélkül elérhető lesz "
+                "a hálózatról. A kapcsolat nem titkosított. Csak megbízható hálózaton használja.",
+                parent=app,
+            ):
+                return
+            try:
+                server = PhoneServer(phone_state)
+            except OSError as exc:
+                messagebox.showerror("Telefonos nézet", f"A szerver nem indítható: {exc}", parent=app)
+                return
+            try:
+                server.start()
+            except RuntimeError as exc:
+                server.close()
+                messagebox.showerror("Telefonos nézet", f"A szerver nem indítható: {exc}", parent=app)
+                return
+            phone_server = server
+            view.set_phone_enabled(True)
+            addresses = phone_addresses(server.port)
+            location = "\n".join(addresses) if addresses else (
+                f"A gép IP-címe nem állapítható meg automatikusan. Keresse meg az ipconfig "
+                f"paranccsal, és telefonon nyissa meg: http://<IP-cím>:{server.port}/"
+            )
+            messagebox.showinfo("Telefonos nézet", f"Nyissa meg telefonon:\n{location}", parent=app)
+
         view = InventoryView(
             app, settings, open_inventory, update_settings, scan_product,
             lambda: export_inventory(False), lambda: export_inventory(True), reset_scans,
+            phone_state=phone_state, on_toggle_phone=toggle_phone,
         )
         view.show_imported(imported_items, scanned_items, settings)
         view.show_scanned(scanned_items)
         app.mainloop()
     finally:
-        database.close()
+        try:
+            if phone_server is not None:
+                phone_server.stop()
+        finally:
+            database.close()
 
 
 if __name__ == "__main__":

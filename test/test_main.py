@@ -20,6 +20,60 @@ def descendants(widget):
 
 
 class MainWindowTests(unittest.TestCase):
+    def test_phone_server_controls_and_shutdown(self):
+        app, database, view, server = Mock(), Mock(), Mock(), Mock()
+        server.port = 8765
+        with (
+            patch.object(main.ctk, "set_appearance_mode"),
+            patch.object(main.ctk, "CTk", return_value=app),
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
+            patch.object(main, "load_settings", return_value=DisplaySettings()),
+            patch.object(main, "SQLiteDatabaseRepository", return_value=database),
+            patch.object(main, "ImportedProductRepository"),
+            patch.object(main, "ScannedProductRepository"),
+            patch.object(main, "InventoryView", return_value=view) as create_view,
+            patch.object(main, "PhoneServer", return_value=server) as create_server,
+            patch.object(main, "phone_addresses", return_value=["http://192.168.1.2:8765/"]),
+            patch.object(main.messagebox, "askokcancel", return_value=True),
+            patch.object(main.messagebox, "showinfo") as info,
+        ):
+            def interact():
+                toggle = create_view.call_args.kwargs["on_toggle_phone"]
+                toggle()
+                create_server.assert_called_once_with(create_view.call_args.kwargs["phone_state"])
+                server.start.assert_called_once()
+                view.set_phone_enabled.assert_called_with(True)
+                self.assertIn("http://192.168.1.2:8765/", info.call_args.args[1])
+                toggle()
+                server.stop.assert_called_once()
+                view.set_phone_enabled.assert_called_with(False)
+                toggle()
+            app.mainloop.side_effect = interact
+            main.main()
+        self.assertEqual(server.stop.call_count, 2)
+        database.close.assert_called_once()
+
+    def test_phone_server_bind_failure_is_reported(self):
+        app, database, view = Mock(), Mock(), Mock()
+        with (
+            patch.object(main.ctk, "set_appearance_mode"),
+            patch.object(main.ctk, "CTk", return_value=app),
+            patch.object(main, "prepare_data_directory", return_value=Path("data")),
+            patch.object(main, "load_settings", return_value=DisplaySettings()),
+            patch.object(main, "SQLiteDatabaseRepository", return_value=database),
+            patch.object(main, "ImportedProductRepository"),
+            patch.object(main, "ScannedProductRepository"),
+            patch.object(main, "InventoryView", return_value=view) as create_view,
+            patch.object(main, "PhoneServer", side_effect=OSError("foglalt")),
+            patch.object(main.messagebox, "askokcancel", return_value=True),
+            patch.object(main.messagebox, "showerror") as error,
+        ):
+            app.mainloop.side_effect = lambda: create_view.call_args.kwargs["on_toggle_phone"]()
+            main.main()
+        self.assertIn("foglalt", error.call_args.args[1])
+        view.set_phone_enabled.assert_not_called()
+        database.close.assert_called_once()
+
     def test_menu_exports_and_confirmed_reset_preserve_imported_items(self):
         app = Mock()
         database = Mock()

@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
-from tkinter import BooleanVar, Event, Menu, messagebox, ttk
+from tkinter import BooleanVar, Event, Menu, Tk, Toplevel, messagebox, ttk
 
 import customtkinter as ctk
 
@@ -9,6 +9,7 @@ from inventory import (
     HEADERS, calculate_stock_statistics, filter_imported_products, filter_matching_products, parse_stock,
 )
 from models import Product
+from phone_view import PhoneState, WARNING_TEXT, WARNING_TITLE
 from scan_sound import play_scan_sound
 from table_sort import TableSorter
 
@@ -24,7 +25,13 @@ class InventoryView:
         on_export_scanned: Callable[[], None] | None = None,
         on_export_adjustments: Callable[[], None] | None = None,
         on_reset_scans: Callable[[], None] | None = None,
+        phone_state: PhoneState | None = None,
+        on_toggle_phone: Callable[[], None] | None = None,
     ):
+        self.phone_state = phone_state if phone_state is not None else PhoneState()
+        self._app = app
+        self._warning_window: ctk.CTkToplevel | None = None
+        self._warning_id: int | None = None
         self.scanned_codes: set[str] = set()
         self.last_scanned_code: str | None = None
         menu = Menu(app)
@@ -36,7 +43,12 @@ class InventoryView:
         inventory_menu = Menu(menu, tearoff=False)
         inventory_menu.add_command(label="Beolvasások törlése", command=on_reset_scans)
         menu.add_cascade(label="Leltár", menu=inventory_menu)
+        self.phone_menu = Menu(menu, tearoff=False)
+        self.phone_menu.add_command(label="Telefonos nézet indítása", command=on_toggle_phone or "")
+        menu.add_cascade(label="Telefonos nézet", menu=self.phone_menu)
         app.configure(menu=menu)
+        self._phone_poll_after_id = app.after(100, lambda: self._poll_phone_acknowledgements(app))
+        app.bind("<Destroy>", self._cancel_phone_poll, add="+")
         content = ctk.CTkFrame(app)
         content.pack(expand=True, fill="both", padx=32, pady=4)
 
@@ -159,6 +171,44 @@ class InventoryView:
         self.show_without_code.set(settings.show_without_code)
         self.show_only_differences.set(settings.show_only_differences)
 
+    def set_phone_enabled(self, enabled: bool) -> None:
+        label = "Telefonos nézet leállítása" if enabled else "Telefonos nézet indítása"
+        self.phone_menu.entryconfigure(0, label=label)
+
+    def _poll_phone_acknowledgements(self, app: ctk.CTk) -> None:
+        while (warning_id := self.phone_state.next_acknowledgement()) is not None:
+            if warning_id == self._warning_id and self._warning_window is not None:
+                self._warning_window.destroy()
+        self._phone_poll_after_id = app.after(100, lambda: self._poll_phone_acknowledgements(app))
+
+    def _cancel_phone_poll(self, event: Event) -> None:
+        if event.widget is self._app:
+            event.widget.after_cancel(self._phone_poll_after_id)
+
+    def _show_scan_warning(self, parent: Tk | Toplevel) -> None:
+        window = ctk.CTkToplevel(parent)
+        window.title(WARNING_TITLE)
+        window.transient(parent)
+        window.resizable(False, False)
+        ctk.CTkLabel(window, text=WARNING_TEXT, wraplength=420, justify="left").pack(padx=24, pady=20)
+        button = ctk.CTkButton(window, text="OK", command=window.destroy)
+        button.pack(pady=(0, 20))
+        window.bind("<Return>", lambda _event: window.destroy())
+        window.bind("<Escape>", lambda _event: window.destroy())
+        window.protocol("WM_DELETE_WINDOW", window.destroy)
+        self._warning_window = window
+        self._warning_id = self.phone_state.open_warning()
+        warning_id = self._warning_id
+        try:
+            window.grab_set()
+            button.focus_set()
+            parent.after(150, lambda: play_scan_sound(parent, "warning"))
+            parent.wait_window(window)
+        finally:
+            self.phone_state.close_warning(warning_id)
+            self._warning_id = None
+            self._warning_window = None
+
     def show_scanned_menu(self, event: Event) -> None:
         row = self.scanned_table.identify_row(event.y)
         column = self.scanned_table.identify_column(event.x)
@@ -223,23 +273,31 @@ class InventoryView:
 
     def submit_scan(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
         code = self.scan_entry.get().strip()
+        quantity_text = self.quantity_entry.get().strip()
         if not code:
-            self.scanned_status.configure(text="Adjon meg egy vonalkódot.")
+            error = "Adjon meg egy vonalkódot."
+            self.phone_state.set_scan(code, quantity_text, "", error)
+            self.scanned_status.configure(text=error)
             self.scan_entry.focus_set()
             return
         if on_scan is None:
-            self.scanned_status.configure(text="A beszkennelés nincs bekötve.")
+            error = "A beszkennelés nincs bekötve."
+            self.phone_state.set_scan(code, quantity_text, "", error)
+            self.scanned_status.configure(text=error)
             return
         try:
-            quantity = parse_stock(self.quantity_entry.get())
+            quantity = parse_stock(quantity_text)
             if quantity <= 0:
                 raise InvalidOperation
         except InvalidOperation:
-            self.scanned_status.configure(text="Adjon meg egy pozitív mennyiséget.")
+            error = "Adjon meg egy pozitív mennyiséget."
+            self.phone_state.set_scan(code, quantity_text, "", error)
+            self.scanned_status.configure(text=error)
             self.quantity_entry.focus_set()
             return
         error = on_scan(code, quantity)
         if error is not None:
+            self.phone_state.set_scan(code, quantity_text, "", error)
             self.scanned_status.configure(text=error)
             play_scan_sound(self.scan_entry.winfo_toplevel(), "error")
         else:
@@ -249,6 +307,7 @@ class InventoryView:
             returned_to_product = code in self.scanned_codes and code != self.last_scanned_code
             self.scanned_codes.add(code)
             self.last_scanned_code = code
+            name = ""
             for row in self.scanned_table.get_children():
                 if self.scanned_table.set(row, "Termékkód").strip() == code:
                     name = self.scanned_table.set(row, "Megnevezés")
@@ -256,15 +315,10 @@ class InventoryView:
                         text=f"Előző beolvasott termék: {name}"
                     )
                     break
+            self.phone_state.set_scan(code, quantity_text, name, "Sikeres beolvasás.")
             if returned_to_product:
                 parent = self.scan_entry.winfo_toplevel()
-                # Let the dialog's system sound finish before playing the warning.
-                parent.after(150, lambda: play_scan_sound(parent, "warning"))
-                messagebox.showwarning(
-                    "Korábban beolvasott termék",
-                    "Ezt a terméket korábban már beolvastad, azóta másik terméket is szkenneltél.",
-                    parent=parent,
-                )
+                self._show_scan_warning(parent)
             else:
                 play_scan_sound(self.scan_entry.winfo_toplevel(), "success")
         self.scan_entry.focus_set()
@@ -298,6 +352,7 @@ class InventoryView:
         self._show_products(self.scanned_table, self.scanned_status, products, self.scanned_sorter)
 
     def reset_scan_history(self) -> None:
+        self.phone_state.clear_scan()
         self.scanned_codes.clear()
         self.last_scanned_code = None
         self.last_scanned_label.configure(text="Előző beolvasott termék: -")
