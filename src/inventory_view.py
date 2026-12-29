@@ -15,6 +15,8 @@ from table_sort import TableSorter
 
 
 class InventoryView:
+    NAME_SUGGESTION_LIMIT = 8
+
     def __init__(
         self,
         app: ctk.CTk,
@@ -32,6 +34,8 @@ class InventoryView:
         self._app = app
         self._warning_window: ctk.CTkToplevel | None = None
         self._warning_id: int | None = None
+        self._name_products: list[Product] = []
+        self._selected_name_product: Product | None = None
         self.scanned_codes: set[str] = set()
         self.last_scanned_code: str | None = None
         menu = Menu(app)
@@ -89,24 +93,44 @@ class InventoryView:
             scan_frame, text="Előző beolvasott termék: -"
         )
         self.last_scanned_label.grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        self.name_entry = ctk.CTkEntry(
+            scan_frame,
+            placeholder_text="Termék neve",
+        )
+        self.name_entry.grid(row=1, column=0, columnspan=3, sticky="ew", padx=(0, 8))
+        self.name_entry.bind("<KeyRelease>", self._update_name_suggestions)
+        self.name_entry.bind(
+            "<FocusOut>", lambda _event: app.after(250, self._hide_name_suggestions)
+        )
+        self.name_dropdown = ctk.CTkToplevel(app)
+        self.name_dropdown.withdraw()
+        self.name_dropdown.overrideredirect(True)
+        self.name_suggestions = ctk.CTkFrame(self.name_dropdown)
+        self.name_suggestions.pack(fill="both", expand=True)
+        ctk.CTkButton(
+            scan_frame,
+            text="Hozzáadás név alapján",
+            width=155,
+            command=lambda: self.submit_named_scan(on_scan),
+        ).grid(row=1, column=3)
         self.scan_entry = ctk.CTkEntry(
             scan_frame,
             width=120,
             placeholder_text="Vonalkód",
         )
-        self.scan_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
-        ctk.CTkLabel(scan_frame, text="Menny.:", width=45).grid(row=1, column=1)
+        self.scan_entry.grid(row=2, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(scan_frame, text="Menny.:", width=45).grid(row=2, column=1)
         self.quantity_entry = ctk.CTkEntry(scan_frame, width=55)
         self.quantity_entry.insert(0, "1")
-        self.quantity_entry.grid(row=1, column=2, padx=(0, 8))
+        self.quantity_entry.grid(row=2, column=2, padx=(0, 8))
         ctk.CTkButton(
             scan_frame,
             text="Hozzáadás",
             width=85,
             command=lambda: self.submit_scan(on_scan),
-        ).grid(row=1, column=3)
-        imported_panel.grid_rowconfigure(3, minsize=72)
-        scanned_panel.grid_rowconfigure(3, minsize=72)
+        ).grid(row=2, column=3)
+        imported_panel.grid_rowconfigure(3, minsize=112)
+        scanned_panel.grid_rowconfigure(3, minsize=112)
         self.scan_entry.bind("<Return>", lambda _event: self.submit_scan(on_scan))
         self.quantity_entry.bind("<Return>", lambda _event: self.scan_entry.focus_set())
         self.scan_entry.focus_set()
@@ -253,6 +277,67 @@ class InventoryView:
         table.clipboard_clear()
         table.clipboard_append(value)
 
+    @classmethod
+    def _filter_name_products(cls, products: list[Product], query: str) -> list[Product]:
+        normalized_query = query.casefold().strip()
+        if not normalized_query:
+            return []
+        matches = (
+            product for product in products
+            if product.code.strip() and normalized_query in product.name.casefold()
+        )
+        return sorted(matches, key=lambda product: (product.name.casefold(), product.code))[
+            :cls.NAME_SUGGESTION_LIMIT
+        ]
+
+    def _update_name_suggestions(self, _event: Event) -> None:
+        self._selected_name_product = None
+        matches = self._filter_name_products(self._name_products, self.name_entry.get())
+        for child in self.name_suggestions.winfo_children():
+            child.destroy()
+        if not matches:
+            self.name_dropdown.withdraw()
+            return
+
+        for product in matches:
+            label = f"{product.name} — {product.code.strip()}"
+            ctk.CTkButton(
+                self.name_suggestions,
+                text=label,
+                anchor="w",
+                command=lambda selected=product: self._select_name_product(selected),
+            ).pack(fill="x", padx=2, pady=1)
+
+        self.name_dropdown.update_idletasks()
+        width = max(self.name_entry.winfo_width(), 240)
+        height = self.name_suggestions.winfo_reqheight()
+        x = self.name_entry.winfo_rootx()
+        y = self.name_entry.winfo_rooty() + self.name_entry.winfo_height()
+        if y + height > self.name_entry.winfo_screenheight():
+            y = self.name_entry.winfo_rooty() - height
+        self.name_dropdown.geometry(f"{width}x{height}+{x}+{y}")
+        self.name_dropdown.deiconify()
+        self.name_dropdown.lift()
+
+    def _select_name_product(self, product: Product) -> None:
+        self._selected_name_product = product
+        self.name_entry.delete(0, "end")
+        self.name_entry.insert(0, product.name)
+        self._hide_name_suggestions()
+
+    def _hide_name_suggestions(self) -> None:
+        self.name_dropdown.withdraw()
+
+    def submit_named_scan(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
+        product = self._selected_name_product
+        if product is None:
+            self.scanned_status.configure(text="Válasszon egy terméket a név szerinti listából.")
+            self.name_entry.focus_set()
+            return
+        if self.submit_scan(on_scan, product.code):
+            self.name_entry.delete(0, "end")
+            self._selected_name_product = None
+
     def find_scanned_in_inventory(self) -> None:
         selection = self.scanned_table.selection()
         if not selection:
@@ -271,20 +356,24 @@ class InventoryView:
             parent=self.imported_table,
         )
 
-    def submit_scan(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
-        code = self.scan_entry.get().strip()
+    def submit_scan(
+        self,
+        on_scan: Callable[[str, Decimal], str | None] | None,
+        code: str | None = None,
+    ) -> bool:
+        code = (self.scan_entry.get() if code is None else code).strip()
         quantity_text = self.quantity_entry.get().strip()
         if not code:
             error = "Adjon meg egy vonalkódot."
             self.phone_state.set_scan(code, quantity_text, "", error)
             self.scanned_status.configure(text=error)
             self.scan_entry.focus_set()
-            return
+            return False
         if on_scan is None:
             error = "A beszkennelés nincs bekötve."
             self.phone_state.set_scan(code, quantity_text, "", error)
             self.scanned_status.configure(text=error)
-            return
+            return False
         try:
             quantity = parse_stock(quantity_text)
             if quantity <= 0:
@@ -294,12 +383,13 @@ class InventoryView:
             self.phone_state.set_scan(code, quantity_text, "", error)
             self.scanned_status.configure(text=error)
             self.quantity_entry.focus_set()
-            return
+            return False
         error = on_scan(code, quantity)
         if error is not None:
             self.phone_state.set_scan(code, quantity_text, "", error)
             self.scanned_status.configure(text=error)
             play_scan_sound(self.scan_entry.winfo_toplevel(), "error")
+            success = False
         else:
             self.scan_entry.delete(0, "end")
             self.quantity_entry.delete(0, "end")
@@ -321,11 +411,14 @@ class InventoryView:
                 self._show_scan_warning(parent)
             else:
                 play_scan_sound(self.scan_entry.winfo_toplevel(), "success")
+            success = True
         self.scan_entry.focus_set()
+        return success
 
     def show_imported(
         self, products: list[Product], scanned_products: list[Product], settings: DisplaySettings
     ) -> None:
+        self._name_products = list(products)
         summary = calculate_stock_statistics(products)
         total = format(summary.positive_stock, "f")
         if "." in total:

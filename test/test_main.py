@@ -198,7 +198,7 @@ class MainWindowTests(unittest.TestCase):
                 quantity = next(
                     widget for widget in widgets
                     if isinstance(widget, main.ctk.CTkEntry)
-                    and widget is not entry
+                    and widget.cget("placeholder_text") not in {"Vonalkód", "Termék neve"}
                 )
                 self.assertEqual(quantity.get(), "1")
                 quantity.delete(0, "end")

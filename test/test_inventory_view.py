@@ -170,6 +170,37 @@ class ScanWarningTests(unittest.TestCase):
 
 
 class InventorySearchTests(unittest.TestCase):
+    def test_name_suggestions_match_case_insensitively_and_exclude_products_without_codes(self):
+        products = [
+            Product(1, "Kék kabát", "1", "002"),
+            Product(2, "Piros kabát", "1", "001"),
+            Product(3, "Kabát kód nélkül", "1", ""),
+        ]
+
+        matches = InventoryView._filter_name_products(products, "KABÁT")
+
+        self.assertEqual([product.code for product in matches], ["002", "001"])
+
+    def test_name_selection_submits_product_code_and_clears_only_after_success(self):
+        view = InventoryView.__new__(InventoryView)
+        view._selected_name_product = Product(1, "Kék kabát", "1", "002")
+        view.name_entry = Mock()
+        view.submit_scan = Mock(return_value=True)
+        on_scan = Mock()
+
+        view.submit_named_scan(on_scan)
+
+        view.submit_scan.assert_called_once_with(on_scan, "002")
+        view.name_entry.delete.assert_called_once_with(0, "end")
+        self.assertIsNone(view._selected_name_product)
+
+        view._selected_name_product = Product(1, "Kék kabát", "1", "002")
+        view.submit_scan.return_value = False
+        view.name_entry.reset_mock()
+        view.submit_named_scan(on_scan)
+        view.name_entry.delete.assert_not_called()
+        self.assertIsNotNone(view._selected_name_product)
+
     def test_context_menu_finds_visible_product_and_reports_hidden_or_missing(self):
         try:
             app = ctk.CTk()
