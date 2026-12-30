@@ -201,6 +201,42 @@ class InventorySearchTests(unittest.TestCase):
         view.name_entry.delete.assert_not_called()
         self.assertIsNotNone(view._selected_name_product)
 
+    def test_typing_and_clicking_a_suggestion_keeps_the_name_field_uncovered(self):
+        try:
+            app = ctk.CTk()
+        except tkinter.TclError:
+            self.skipTest("A grafikus felület nem érhető el.")
+
+        try:
+            app.geometry("900x600")
+            on_scan = Mock(return_value=None)
+            view = InventoryView(app, DisplaySettings(), lambda: None, lambda: None, on_scan)
+            view.show_imported(
+                [Product(1, "Alma lé", "1", "001"), Product(2, "Alma pite", "1", "002")],
+                [], DisplaySettings(),
+            )
+            app.update()
+            entry = view.name_entry
+            entry.focus_force()
+            entry.insert(0, "alma")
+            entry._entry.event_generate("<KeyRelease>")
+            app.update()
+            table = view.name_suggestions
+            self.assertTrue(table.winfo_ismapped())
+            self.assertLessEqual(table.winfo_rooty() + table.winfo_height(), entry.winfo_rooty())
+
+            x, y, _, height = table.bbox(table.get_children()[1])
+            table.event_generate("<Button-1>", x=x + 5, y=y + height // 2)
+            app.update()
+            self.assertFalse(table.winfo_ismapped())
+            self.assertEqual(entry.get(), "Alma pite")
+
+            with patch("inventory_view.play_scan_sound"):
+                entry._entry.event_generate("<Return>")
+            on_scan.assert_called_once_with("002", Decimal("1"))
+        finally:
+            app.destroy()
+
     def test_context_menu_finds_visible_product_and_reports_hidden_or_missing(self):
         try:
             app = ctk.CTk()

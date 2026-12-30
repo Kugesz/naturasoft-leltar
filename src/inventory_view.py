@@ -36,6 +36,8 @@ class InventoryView:
         self._warning_id: int | None = None
         self._name_products: list[Product] = []
         self._selected_name_product: Product | None = None
+        self._name_matches: list[Product] = []
+        self._name_query = ""
         self.scanned_codes: set[str] = set()
         self.last_scanned_code: str | None = None
         menu = Menu(app)
@@ -71,7 +73,7 @@ class InventoryView:
         imported_panel, imported_header, self.imported_table, self.imported_status = self._create_panel(
             panels, "Fájlból beolvasott termékek", 0
         )
-        scanned_panel, _, self.scanned_table, self.scanned_status = self._create_panel(
+        scanned_panel, scanned_header, self.scanned_table, self.scanned_status = self._create_panel(
             panels, "Beszkennelt termékek", 1
         )
         self.imported_sorter = TableSorter(self.imported_table)
@@ -90,47 +92,51 @@ class InventoryView:
         scan_frame.grid(row=3, column=0, sticky="ew", pady=(0, 12), padx=8)
         scan_frame.grid_columnconfigure(0, weight=1)
         self.last_scanned_label = ctk.CTkLabel(
-            scan_frame, text="Előző beolvasott termék: -"
+            scanned_header, text="Előző beolvasott termék: -"
         )
-        self.last_scanned_label.grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        self.last_scanned_label.pack(anchor="w", padx=8)
         self.name_entry = ctk.CTkEntry(
             scan_frame,
             placeholder_text="Termék neve",
         )
-        self.name_entry.grid(row=1, column=0, columnspan=3, sticky="ew", padx=(0, 8))
+        self.name_entry.grid(row=0, column=0, columnspan=3, sticky="ew", padx=(0, 8))
         self.name_entry.bind("<KeyRelease>", self._update_name_suggestions)
-        self.name_entry.bind(
-            "<FocusOut>", lambda _event: app.after(250, self._hide_name_suggestions)
+        self.name_entry.bind("<Down>", lambda _event: self._move_name_highlight(1))
+        self.name_entry.bind("<Up>", lambda _event: self._move_name_highlight(-1))
+        self.name_entry.bind("<Return>", lambda _event: self._on_name_return(on_scan))
+        self.name_entry.bind("<Escape>", lambda _event: self._hide_name_suggestions())
+        self.name_entry.bind("<FocusOut>", lambda _event: self._hide_name_suggestions())
+        # A child of the main window, not a popup window: screen coordinates are unreliable on Wayland.
+        self.name_suggestions = ttk.Treeview(
+            app, columns=("name", "code"), show="", selectmode="browse"
         )
-        self.name_dropdown = ctk.CTkToplevel(app)
-        self.name_dropdown.withdraw()
-        self.name_dropdown.overrideredirect(True)
-        self.name_suggestions = ctk.CTkFrame(self.name_dropdown)
-        self.name_suggestions.pack(fill="both", expand=True)
+        self.name_suggestions.column("name", width=120)
+        self.name_suggestions.column("code", width=145, stretch=False)
+        self.name_suggestions.bind("<Button-1>", self._click_name_suggestion)
         ctk.CTkButton(
             scan_frame,
-            text="Hozzáadás név alapján",
-            width=155,
+            text="+ Név",
+            width=85,
             command=lambda: self.submit_named_scan(on_scan),
-        ).grid(row=1, column=3)
+        ).grid(row=0, column=3)
         self.scan_entry = ctk.CTkEntry(
             scan_frame,
             width=120,
             placeholder_text="Vonalkód",
         )
-        self.scan_entry.grid(row=2, column=0, sticky="ew", padx=(0, 8))
-        ctk.CTkLabel(scan_frame, text="Menny.:", width=45).grid(row=2, column=1)
+        self.scan_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(scan_frame, text="Menny.:", width=45).grid(row=1, column=1)
         self.quantity_entry = ctk.CTkEntry(scan_frame, width=55)
         self.quantity_entry.insert(0, "1")
-        self.quantity_entry.grid(row=2, column=2, padx=(0, 8))
+        self.quantity_entry.grid(row=1, column=2, padx=(0, 8))
         ctk.CTkButton(
             scan_frame,
             text="Hozzáadás",
             width=85,
             command=lambda: self.submit_scan(on_scan),
-        ).grid(row=2, column=3)
-        imported_panel.grid_rowconfigure(3, minsize=112)
-        scanned_panel.grid_rowconfigure(3, minsize=112)
+        ).grid(row=1, column=3)
+        imported_panel.grid_rowconfigure(3, minsize=72)
+        scanned_panel.grid_rowconfigure(3, minsize=72)
         self.scan_entry.bind("<Return>", lambda _event: self.submit_scan(on_scan))
         self.quantity_entry.bind("<Return>", lambda _event: self.scan_entry.focus_set())
         self.scan_entry.focus_set()
@@ -291,42 +297,59 @@ class InventoryView:
         ]
 
     def _update_name_suggestions(self, _event: Event) -> None:
+        query = self.name_entry.get()
+        # Navigation and modifier keys must not reopen the list or drop the selection.
+        if query == self._name_query:
+            return
+        self._name_query = query
         self._selected_name_product = None
-        matches = self._filter_name_products(self._name_products, self.name_entry.get())
-        for child in self.name_suggestions.winfo_children():
-            child.destroy()
-        if not matches:
-            self.name_dropdown.withdraw()
+        self._name_matches = self._filter_name_products(self._name_products, query)
+        table = self.name_suggestions
+        table.delete(*table.get_children())
+        if not self._name_matches:
+            self._hide_name_suggestions()
             return
 
-        for product in matches:
-            label = f"{product.name} — {product.code.strip()}"
-            ctk.CTkButton(
-                self.name_suggestions,
-                text=label,
-                anchor="w",
-                command=lambda selected=product: self._select_name_product(selected),
-            ).pack(fill="x", padx=2, pady=1)
+        for index, product in enumerate(self._name_matches):
+            table.insert("", "end", iid=str(index), values=(product.name, product.code.strip()))
+        table.configure(height=len(self._name_matches))
+        table.selection_set("0")
+        frame = self.name_entry.master
+        table.place(
+            in_=frame, x=0, y=self.name_entry.winfo_y() - 2,
+            width=frame.winfo_width(), anchor="sw",
+        )
+        table.lift()
 
-        self.name_dropdown.update_idletasks()
-        width = max(self.name_entry.winfo_width(), 240)
-        height = self.name_suggestions.winfo_reqheight()
-        x = self.name_entry.winfo_rootx()
-        y = self.name_entry.winfo_rooty() + self.name_entry.winfo_height()
-        if y + height > self.name_entry.winfo_screenheight():
-            y = self.name_entry.winfo_rooty() - height
-        self.name_dropdown.geometry(f"{width}x{height}+{x}+{y}")
-        self.name_dropdown.deiconify()
-        self.name_dropdown.lift()
+    def _move_name_highlight(self, step: int) -> None:
+        selection = self.name_suggestions.selection()
+        if self.name_suggestions.winfo_manager() and selection:
+            index = (int(selection[0]) + step) % len(self._name_matches)
+            self.name_suggestions.selection_set(str(index))
+
+    def _click_name_suggestion(self, event: Event) -> str:
+        row = self.name_suggestions.identify_row(event.y)
+        if row:
+            self._select_name_product(self._name_matches[int(row)])
+        # Keeps the focus in the entry, so that Enter can add the chosen product.
+        return "break"
+
+    def _on_name_return(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
+        selection = self.name_suggestions.selection()
+        if self.name_suggestions.winfo_manager() and selection:
+            self._select_name_product(self._name_matches[int(selection[0])])
+        else:
+            self.submit_named_scan(on_scan)
 
     def _select_name_product(self, product: Product) -> None:
         self._selected_name_product = product
+        self._name_query = product.name
         self.name_entry.delete(0, "end")
         self.name_entry.insert(0, product.name)
         self._hide_name_suggestions()
 
     def _hide_name_suggestions(self) -> None:
-        self.name_dropdown.withdraw()
+        self.name_suggestions.place_forget()
 
     def submit_named_scan(self, on_scan: Callable[[str, Decimal], str | None] | None) -> None:
         product = self._selected_name_product
@@ -336,6 +359,7 @@ class InventoryView:
             return
         if self.submit_scan(on_scan, product.code):
             self.name_entry.delete(0, "end")
+            self._name_query = ""
             self._selected_name_product = None
 
     def find_scanned_in_inventory(self) -> None:

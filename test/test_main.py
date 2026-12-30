@@ -182,7 +182,8 @@ class MainWindowTests(unittest.TestCase):
                 app.update()
                 widgets = list(descendants(app))
                 tables = sorted(
-                    (widget for widget in widgets if isinstance(widget, ttk.Treeview)),
+                    (widget for widget in widgets
+                     if isinstance(widget, ttk.Treeview) and widget.master is not app),
                     key=lambda widget: widget.winfo_rootx(),
                 )
                 entry = next(
@@ -356,7 +357,8 @@ class MainWindowTests(unittest.TestCase):
                 )
                 quantity = next(
                     widget for widget in widgets
-                    if isinstance(widget, main.ctk.CTkEntry) and widget is not scan_entry
+                    if isinstance(widget, main.ctk.CTkEntry)
+                    and widget.cget("placeholder_text") not in {"Vonalkód", "Termék neve"}
                 )
                 button = next(
                     widget for widget in widgets
@@ -373,7 +375,8 @@ class MainWindowTests(unittest.TestCase):
                     panel.winfo_rootx() + panel.winfo_width(),
                 )
                 tables = sorted(
-                    (widget for widget in widgets if isinstance(widget, ttk.Treeview)),
+                    (widget for widget in widgets
+                     if isinstance(widget, ttk.Treeview) and widget.master is not app),
                     key=lambda widget: widget.winfo_rootx(),
                 )
                 self.assertEqual(len(tables), 2)
